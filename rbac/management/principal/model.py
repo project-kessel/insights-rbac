@@ -52,12 +52,16 @@ class Principal(TenantAwareModel):
     # type="service-account" keeps matching every service account and no existing filter changes meaning.
     #
     # NULL means "not learned from IT yet", which is NOT the same as "IT says this is an ordinary service
-    # account" -- IT omits the attribute in that case too. The two are indistinguishable in this column by
-    # design: a principal can be created from a username alone (management.utils.get_principal) with no IT
-    # payload to read, so nulls keep appearing and are reconciled out of band.
+    # account" -- per CIAM-ADR-00090 an ordinary organization service account "has neither attribute", and
+    # get, list and search "omit them for an ordinary service account", so that case is also NULL here. The
+    # two are indistinguishable in this column by design: a principal can be created from a username alone
+    # (management.utils.get_principal) with no IT payload to read, so nulls keep appearing and are
+    # reconciled out of band.
     #
     # Stored verbatim rather than as choices. CIAM-12576 calls "service_access_token" the *current* set of
-    # values, so an unrecognised value must round-trip rather than fail a write.
+    # values, so an unrecognised value must round-trip rather than fail a write. CIAM-ADR-00094 does define
+    # a closed set, but for CRA's /v1/authentication principal type -- a different API that RBAC does not
+    # consume -- so it is not a reason to tighten this column to choices.
     #
     # Deliberately unindexed. Nothing filters on it yet, and indexing it here would build two indexes
     # inside the ALTER TABLE's transaction, holding a lock on a table that is on the request path. When a
