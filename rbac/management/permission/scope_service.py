@@ -372,31 +372,6 @@ class ImplicitResourceService:
         # TODO: this may need to eventually take into account resource definitions for custom roles.
         return binding_scopes_for_permissions((a.permission.permission for a in role.access.all()), self)
 
-    def v2_bound_resource_for_permission(
-        self,
-        permissions: Iterable[str],
-        tenant_org_id: str,
-        root_workspace_id: str,
-        default_workspace_id: str,
-    ) -> V2boundresource:
-        """
-        Return a V2boundresource corresponding the highest scope for any permission in permissions.
-
-        The appropriate scope is determined as if by highest_scope_for_permissions. A V2boundresource is then
-        returned, bound to the appropriate provided resource.
-        """
-        scope = self.highest_scope_for_permissions(permissions)
-
-        if scope == Scope.TENANT:
-            tenant_resource_id = Tenant.org_id_to_tenant_resource_id(tenant_org_id)
-            return V2boundresource(resource_type=("rbac", "tenant"), resource_id=tenant_resource_id)
-        elif scope == Scope.ROOT:
-            return V2boundresource(resource_type=("rbac", "workspace"), resource_id=root_workspace_id)
-        elif scope == Scope.DEFAULT:
-            return V2boundresource(resource_type=("rbac", "workspace"), resource_id=default_workspace_id)
-        else:
-            raise AssertionError(f"Unexpected scope: {scope}")
-
 
 SCOPE_RESOURCE_TYPE: dict[Scope, str] = {
     Scope.TENANT: "tenant",
