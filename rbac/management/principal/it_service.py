@@ -640,11 +640,15 @@ class ITService:
         if service_account_type:
             service_account["service_account_type"] = service_account_type
 
-        # Coerced to an int because IT stores expiresAt as a Keycloak client attribute, which is always a string
-        # (CIAM-ADR-00090). Without this the two endpoints would disagree: the group principals endpoint runs the
-        # value through an IntegerField while the flat principals endpoint passes it through untouched, so a
-        # string from IT would come back quoted on one and unquoted on the other. A value we cannot represent as
-        # an integer is left out, which the response contract already treats as a regular service account.
+        # Coerced to an int to bridge storage and wire: CIAM-ADR-00090 keeps expiresAt as a Keycloak client
+        # attribute, "which is a string", while the published service accounts schema types the response field
+        # as integer/int64. The coercion is what holds if the stored type ever surfaces. Without it the two
+        # endpoints would disagree: the group principals endpoint runs the value through an IntegerField while
+        # the flat principals endpoint passes it through untouched, so a string would come back quoted on one
+        # and unquoted on the other. A value we cannot represent as an integer is left out, which the response
+        # contract already treats as a regular service account. OverflowError cannot arise from a conforming
+        # value -- CIAM-ADR-00090 bounds the lifetime to 1..90 days -- and is caught only so that a malformed
+        # one cannot fail the whole response.
         if expires_at:
             try:
                 service_account["time_expires"] = int(expires_at)
