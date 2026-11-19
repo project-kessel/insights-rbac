@@ -268,6 +268,17 @@ class GroupV2ListPrincipalsInputSerializer(serializers.Serializer):
     )
     service_account_name = serializers.CharField(required=False, allow_blank=True)
     service_account_description = serializers.CharField(required=False, allow_blank=True)
+    # Separate axis from principal_type, which stays "service-account" for both kinds. Needed server-side
+    # rather than client-side so that pagination and counts stay correct when the console lists one kind.
+    service_account_type = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        help_text=(
+            "Filter service accounts by their sub-kind, e.g. 'service_access_token'. Omit to return both "
+            "kinds. Principals whose sub-kind has not been learned from the identity service are only "
+            "returned when this filter is omitted."
+        ),
+    )
     service_account_client_ids = serializers.CharField(
         required=False,
         allow_blank=True,
