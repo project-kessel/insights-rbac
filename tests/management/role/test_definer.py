@@ -139,7 +139,17 @@ class RoleDefinerTests(IdentityRequest):
                 self.assertIn(
                     {
                         "event_type": "rh-new-role-available",
-                        "payload": {"name": role.name, "username": "Red Hat", "uuid": str(role.uuid)},
+                        "payload": {
+                            "name": role.name,
+                            "username": "Red Hat",
+                            "uuid": str(role.uuid),
+                        },
+                        "rh_context": {
+                            "role": {
+                                "platform_default": role.platform_default,
+                                "admin_default": role.admin_default,
+                            }
+                        },
                     },
                     events,
                 )
@@ -222,6 +232,12 @@ class RoleDefinerTests(IdentityRequest):
                         "username": "Red Hat",
                         "uuid": str(non_platform_role_to_update.uuid),
                     },
+                    "rh_context": {
+                        "role": {
+                            "platform_default": non_platform_role_to_update.platform_default,
+                            "admin_default": non_platform_role_to_update.admin_default,
+                        }
+                    },
                 },
                 events,
             )
@@ -232,6 +248,12 @@ class RoleDefinerTests(IdentityRequest):
                         "name": platform_role_to_update.name,
                         "username": "Red Hat",
                         "uuid": str(platform_role_to_update.uuid),
+                    },
+                    "rh_context": {
+                        "role": {
+                            "platform_default": platform_role_to_update.platform_default,
+                            "admin_default": platform_role_to_update.admin_default,
+                        }
                     },
                 },
                 events,
@@ -266,7 +288,14 @@ class RoleDefinerTests(IdentityRequest):
             self.assertIn(
                 {
                     "event_type": "rh-new-role-available",
-                    "payload": {"name": role.name, "username": "Red Hat", "uuid": str(role.uuid)},
+                    "payload": {
+                        "name": role.name,
+                        "username": "Red Hat",
+                        "uuid": str(role.uuid),
+                    },
+                    "rh_context": {
+                        "role": {"platform_default": role.platform_default, "admin_default": role.admin_default}
+                    },
                 },
                 events,
             )

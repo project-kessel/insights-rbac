@@ -187,9 +187,20 @@ def _send_rh_notifications_batch(delivery, now):
     """Advance the cursor only past tenants whose every Kafka send was acknowledged."""
     from api.models import Tenant
     from management.notifications.model import RhNotificationDelivery
-    from management.notifications.notification_handlers import noto_producer, notify_with_future
+    from management.notifications.notification_handlers import build_rh_summary, noto_producer, notify_with_future
 
-    events = list(delivery.events.order_by("created", "id").values("event_type", "payload"))
+    queued = delivery.events.order_by("created", "id")
+    if settings.NOTIFICATIONS_RH_SUMMARY_ENABLED:
+        summary = build_rh_summary(list(queued.values("event_type", "payload", "rh_context")))
+        events = [{"event_type": "rh-roles-updated-summary", "payload": summary}]
+    else:
+        events = [
+            {
+                "event_type": event["event_type"],
+                "payload": {key: value for key, value in event["payload"].items() if key != "rh_context"},
+            }
+            for event in queued.values("event_type", "payload")
+        ]
     ready_tenants = Tenant.objects.exclude(tenant_name="public").filter(ready=True)
     batch_size = max(1, max(1, settings.NOTIFICATIONS_RH_RATE_PER_MINUTE) // max(1, len(events)))
     tenants = list(ready_tenants.filter(id__gt=delivery.after_tenant_id).order_by("id")[:batch_size])
@@ -289,7 +300,8 @@ def send_rh_notifications_in_worker():
     Events are queued as database rows in the transaction of the change they report. Once no event was queued for
     RH_NOTIFICATIONS_SETTLE_SECONDS, the queued events are bundled into a delivery, which each run sends to the next
     batch of ready tenants, in tenant id order. A batch holds NOTIFICATIONS_RH_RATE_PER_MINUTE messages, rounded down to
-    whole tenants but never fewer than one tenant, so a single tenant's events are never split. Runs are at least
+    whole tenants but never fewer than one tenant, so a single tenant's events are never split. Summary mode sends
+    one message per tenant and selects the mode at each batch boundary. Runs are at least
     RH_NOTIFICATIONS_MIN_BATCH_SPACING_SECONDS apart, and no batch is sent during the UTC quiet window.
 
     A transaction-level advisory lock admits one run at a time and is released if the worker dies. The tenant cursor is
