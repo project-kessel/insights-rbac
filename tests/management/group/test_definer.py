@@ -113,6 +113,13 @@ class GroupDefinerTests(IdentityRequest):
                     "name": group.name,
                     "uuid": str(group.uuid),
                     "role": {"name": new_platform_role.name, "uuid": str(new_platform_role.uuid)},
+                    "rh_context": {
+                        "role": {
+                            "platform_default": new_platform_role.platform_default,
+                            "admin_default": new_platform_role.admin_default,
+                        },
+                        "group": {"platform_default": group.platform_default, "admin_default": group.admin_default},
+                    },
                 },
             }
             self.assertEqual(events.count(added_event), 1)
@@ -123,6 +130,13 @@ class GroupDefinerTests(IdentityRequest):
                     "name": group.name,
                     "uuid": str(group.uuid),
                     "role": {"name": role_to_remove.name, "uuid": str(role_to_remove.uuid)},
+                    "rh_context": {
+                        "role": {
+                            "platform_default": role_to_remove.platform_default,
+                            "admin_default": role_to_remove.admin_default,
+                        },
+                        "group": {"platform_default": group.platform_default, "admin_default": group.admin_default},
+                    },
                 },
             }
             self.assertEqual(events.count(removed_event), 1)
