@@ -5670,9 +5670,32 @@ class GroupServiceAccessTokenReplicationTests(IdentityRequest):
         self.assertEqual(1, tuples.count_tuples(subject("rbac", "principal", "redhat/sat-user-id")))
         self.assertEqual(1, tuples.count_tuples(subject("rbac", "principal", "redhat/sa-user-id")))
 
-        for client_id in (service_access_token_client_id, regular_client_id):
-            response = client.delete(f"{url}?service-accounts={client_id}", format="json", **self.headers)
-            self.assertEqual(status.HTTP_204_NO_CONTENT, response.status_code)
+        # Remove the service access token on its own first. Asserting only the end state would let an
+        # over-broad retraction through -- one that drops every member's tuple rather than the named one --
+        # because both counts reach zero either way once the second removal runs.
+        response = client.delete(
+            f"{url}?service-accounts={service_access_token_client_id}", format="json", **self.headers
+        )
+        self.assertEqual(status.HTTP_204_NO_CONTENT, response.status_code)
+
+        self.assertEqual(
+            0,
+            tuples.count_tuples(subject("rbac", "principal", "redhat/sat-user-id")),
+            "removing the service access token should retract its own tuple",
+        )
+        self.assertEqual(
+            1,
+            tuples.count_tuples(subject("rbac", "principal", "redhat/sa-user-id")),
+            "removing the service access token must leave the regular service account's tuple alone",
+        )
+        self.assertEqual(
+            [regular_client_id],
+            list(Group.objects.get(uuid=self.group.uuid).principals.values_list("service_account_id", flat=True)),
+            "only the service access token should have left the group",
+        )
+
+        response = client.delete(f"{url}?service-accounts={regular_client_id}", format="json", **self.headers)
+        self.assertEqual(status.HTTP_204_NO_CONTENT, response.status_code)
 
         self.assertEqual(
             0,
