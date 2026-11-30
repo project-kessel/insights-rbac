@@ -17,8 +17,14 @@ metadata:
   namespace: hcc-accessmanagement-tenant
 spec:
   params:
+  # {{repo_url}} rather than {{source_url}}: this PipelineRun also fires for merge-queue pushes
+  # (see the gh-readonly-queue clause in on-cel-expression above). {{source_url}} is the pull
+  # request's head repository, so on a push event there is no pull request to take it from and
+  # Pipelines-as-Code leaves it unsubstituted -- git-clone then tries to fetch from the literal
+  # string "{{source_url}}" and the run dies before checkout. {{repo_url}} is populated for both
+  # event types, and PR head commits are reachable from the base repository by SHA.
   - name: git-url
-    value: '{{source_url}}'
+    value: '{{repo_url}}'
   - name: revision
     value: '{{revision}}'
   - name: output-image
