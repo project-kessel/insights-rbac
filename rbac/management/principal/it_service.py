@@ -744,7 +744,9 @@ class ITService:
                 # nothing to learn here. NULL already carries that meaning.
                 continue
 
-            principal = service_account_principals.get(it_service_account["clientId"])
+            # .get rather than ["clientId"]: the merge loop above skips IT rows without one, and an
+            # opportunistic backfill must not turn such a row into a KeyError that fails the whole listing.
+            principal = service_account_principals.get(it_service_account.get("clientId"))
             if principal is not None and principal.pk is not None and principal.service_account_type is None:
                 missing.append((principal.pk, service_account_type))
 

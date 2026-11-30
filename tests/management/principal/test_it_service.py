@@ -2156,13 +2156,18 @@ class ITServiceTests(IdentityRequest):
         client_id = str(uuid.uuid4())
         principal = self._saved_service_account(client_id)
 
-        self.it_service._merge_principals_it_service_accounts(
+        results = self.it_service._merge_principals_it_service_accounts(
             service_account_principals={client_id: principal},
             it_service_accounts=[
                 {"clientId": client_id, "service_account_type": MOCK_SERVICE_ACCOUNT_TYPE_SERVICE_ACCESS_TOKEN}
             ],
             options={},
         )
+
+        self.assertEqual(1, len(results))
+        self.assertEqual(client_id, results[0]["clientId"])
+        self.assertEqual(principal.username, results[0]["username"])
+        self.assertEqual(MOCK_SERVICE_ACCOUNT_TYPE_SERVICE_ACCESS_TOKEN, results[0]["service_account_type"])
 
         principal.refresh_from_db()
         self.assertEqual(MOCK_SERVICE_ACCOUNT_TYPE_SERVICE_ACCESS_TOKEN, principal.service_account_type)
@@ -2172,13 +2177,19 @@ class ITServiceTests(IdentityRequest):
         client_id = str(uuid.uuid4())
         principal = self._saved_service_account(client_id, service_account_type="already-stored")
 
-        self.it_service._merge_principals_it_service_accounts(
+        results = self.it_service._merge_principals_it_service_accounts(
             service_account_principals={client_id: principal},
             it_service_accounts=[
                 {"clientId": client_id, "service_account_type": MOCK_SERVICE_ACCOUNT_TYPE_SERVICE_ACCESS_TOKEN}
             ],
             options={},
         )
+
+        self.assertEqual(1, len(results))
+        self.assertEqual(client_id, results[0]["clientId"])
+        self.assertEqual(principal.username, results[0]["username"])
+        # The response still reflects what IT sent; only the stored value is preserved.
+        self.assertEqual(MOCK_SERVICE_ACCOUNT_TYPE_SERVICE_ACCESS_TOKEN, results[0]["service_account_type"])
 
         principal.refresh_from_db()
         self.assertEqual("already-stored", principal.service_account_type)
@@ -2193,11 +2204,16 @@ class ITServiceTests(IdentityRequest):
         principal = self._saved_service_account(client_id)
 
         with CaptureQueriesContext(connection) as queries:
-            self.it_service._merge_principals_it_service_accounts(
+            results = self.it_service._merge_principals_it_service_accounts(
                 service_account_principals={client_id: principal},
                 it_service_accounts=[{"clientId": client_id}],
                 options={},
             )
+
+        self.assertEqual(1, len(results))
+        self.assertEqual(client_id, results[0]["clientId"])
+        self.assertEqual(principal.username, results[0]["username"])
+        self.assertNotIn("service_account_type", results[0])
 
         principal.refresh_from_db()
         self.assertIsNone(principal.service_account_type)
@@ -2230,7 +2246,40 @@ class ITServiceTests(IdentityRequest):
             )
 
         self.assertEqual(1, len(results), "the listing must still be returned when the backfill fails")
+        self.assertEqual(client_id, results[0]["clientId"])
         self.assertEqual(MOCK_SERVICE_ACCOUNT_TYPE_SERVICE_ACCESS_TOKEN, results[0]["service_account_type"])
+
+        principal.refresh_from_db()
+        self.assertIsNone(principal.service_account_type, "a failed backfill must not leave a half-written sub-kind")
+
+    def test_merge_reconciliation_skips_it_rows_without_a_client_id(self) -> None:
+        """Test that an IT row with a sub-kind but no client ID cannot fail the listing.
+
+        The merge loop skips such rows, so reconciliation must skip them too rather than raising a KeyError
+        outside the write guard: an opportunistic backfill must never fail the read it rides on. A row the
+        merge did identify is still reconciled normally.
+        """
+        client_id = str(uuid.uuid4())
+        principal = self._saved_service_account(client_id)
+
+        results = self.it_service._merge_principals_it_service_accounts(
+            service_account_principals={client_id: principal},
+            it_service_accounts=[
+                {"service_account_type": MOCK_SERVICE_ACCOUNT_TYPE_SERVICE_ACCESS_TOKEN},
+                {"clientId": client_id, "service_account_type": MOCK_SERVICE_ACCOUNT_TYPE_SERVICE_ACCESS_TOKEN},
+            ],
+            options={},
+        )
+
+        self.assertEqual(1, len(results), "only the row with a client ID is part of the listing")
+        self.assertEqual(client_id, results[0]["clientId"])
+
+        principal.refresh_from_db()
+        self.assertEqual(
+            MOCK_SERVICE_ACCOUNT_TYPE_SERVICE_ACCESS_TOKEN,
+            principal.service_account_type,
+            "the identified row must still be reconciled",
+        )
 
     def test_merge_principals_it_service_accounts_keeps_service_access_token_fields(self) -> None:
         """Test that merging the IT service accounts with our principals does not drop the new fields."""
