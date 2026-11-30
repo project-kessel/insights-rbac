@@ -824,8 +824,6 @@ objects:
             value: ${V2_APIS_ENABLED}
           - name: V2_READ_ONLY_API_MODE
             value: ${V2_READ_ONLY_API_MODE}
-          - name: OCM_V2_ENABLED
-            value: ${OCM_V2_ENABLED}
           - name: KESSEL_TENANT_AUTH_ENABLED
             value: ${KESSEL_TENANT_AUTH_ENABLED}
           - name: V1_ROLE_PERMISSION_BLOCK_LIST
@@ -2083,9 +2081,6 @@ parameters:
   value: 'True'
 - name: V2_READ_ONLY_API_MODE
   description: Enforce GET only on RBAC v2 APIs only
-  value: 'False'
-- name: OCM_V2_ENABLED
-  description: Fallback for the global rbac.ocm-v2.enabled feature flag for OCM integrations
   value: 'False'
 - name: KESSEL_TENANT_AUTH_ENABLED
   description: Route tenant-level role binding access checks through Kessel instead of org-admin middleware

@@ -203,7 +203,6 @@ Env vars: `READ_YOUR_WRITES_WORKSPACE_ENABLED`, `READ_YOUR_WRITES_CHANNEL`, `REA
 | Flag | Default | Effect |
 |------|---------|--------|
 | `V2_APIS_ENABLED` | `False` | Registers v2 URL routes |
-| `OCM_V2_ENABLED` | `False` | Fallback setting for V2-backed OCM integration reads |
 | `KAFKA_ENABLED` | `False` | Enables Kafka producer/consumer |
 | `NOTIFICATIONS_ENABLED` | `False` | Enables custom resource notifications |
 | `NOTIFICATIONS_RH_ENABLED` | `False` | Enables RH system notifications |
@@ -218,34 +217,22 @@ Env vars: `READ_YOUR_WRITES_WORKSPACE_ENABLED`, `READ_YOUR_WRITES_CHANNEL`, `REA
 | `KAFKA_PRINCIPAL_CLEANUP_BOP_BATCH_SIZE` | `100` | Max Kafka messages per BOP lookup (user_ids deduped within each batch; each message still applies DB) |
 | `READ_YOUR_WRITES_WORKSPACE_ENABLED` | `False` | Enables workspace create blocking |
 
-The Unleash flag `rbac.ocm-v2.enabled` is evaluated globally, without organization context,
-with `OCM_V2_ENABLED` as its environment fallback. An existing Unleash flag result takes
-precedence over the fallback. It is independent of workspace flags and persistent V2 write
-activation. When disabled, roles-for-group delegates
-to the existing V1 view. When enabled, it reads V2 bindings and preserves the V1 response contract.
-Built-in default groups expose seeded children of platform roles. External role metadata and
-legacy names and display names use the optional `v1_source` link; V2-native roles use their own
-name for both fields. Name filtering and ordering use the same integration name. These mappings
-leave stored V2 names unchanged. V2-native roles return null external metadata. Role assignment
-lookup never uses V1 policies.
+### OCM integration reads
 
-Use an all-or-nothing Unleash strategy, without per-org constraints or percentage rollout.
-Coordinate the cutover with the OCM team and enable the flag only after both integration changes
-are deployed and bindings are populated for all affected tenants. Verify OCM seeded roles retain
-their `v1_source` links so integration names match V1 names.
-The roles-for-group V2 response always includes `accessCount`, as required by the integration
-contract; the legacy group query currently omits that field. The principal-specific roles endpoint remains on V1.
+`/_private/api/v1/integrations/tenant/?modified_only=true` includes tenants with at least
+one non-system group or custom V2 role. Seeded and platform V2 roles are excluded from
+the role check.
 
-### Modified-tenants and OCM V2
+`/_private/api/v1/integrations/tenant/{org_id}/groups/{uuid}/roles/` reads V2 role
+bindings and returns the existing paginated integration response, including `accessCount`.
+Built-in default groups expose the seeded children of platform roles. Roles with a
+`v1_source` use the linked role's legacy name, display name, and external metadata.
+V2-native roles return their name as both `name` and `display_name`, with null external metadata.
+Name filtering and ordering use the name returned by the integration. The
+principal-specific group roles endpoint continues to read V1 assignments.
 
-The same global flag controls `/_private/api/v1/integrations/tenant/?modified_only=true`.
-When disabled, it detects tenants with non-system V1 roles or non-system groups. When
-enabled, it detects tenants with custom V2 roles or non-system groups. Seeded and platform
-V2 roles do not count as modifications. Both endpoints use `is_ocm_v2_enabled_global()`.
-
-`OCM_V2_ENABLED` defaults to `False` and is used when the Unleash client is unavailable
-or cannot provide a flag result. A cached Unleash result still takes precedence during
-network failures. The ClowdApp parameter exposes this fallback through app-interface.
+After deploying [RHCLOUD-47382](https://redhat.atlassian.net/browse/RHCLOUD-47382),
+retire the `rbac.ocm-v2.enabled` Unleash flag in stage and production.
 
 ## 12. Prometheus Metrics Conventions
 
