@@ -101,6 +101,7 @@ services:
       KAFKA_HEAP_OPTS: "-Xms32M -Xmx64M"
 
   rbac-kafka-consumer:
+    command: ["relations"]
     environment:
       DJANGO_DEBUG: "True"
       # Partition fencing is implemented by Kessel Inventory, whose gRPC
