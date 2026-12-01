@@ -765,7 +765,11 @@ class ITService:
         except Exception:
             # Reconciliation is opportunistic: the next listing will try again. Never turn a failed
             # backfill into a failed read for the caller.
-            LOGGER.warning("Failed to reconcile service account types for %d principal(s).", len(missing))
+            LOGGER.warning(
+                "Failed to reconcile service account types for %d principal(s).",
+                len(missing),
+                exc_info=True,
+            )
         else:
             LOGGER.info("Reconciled the service account type for %d principal(s).", len(missing))
 

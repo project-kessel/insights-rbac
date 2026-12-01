@@ -63,10 +63,13 @@ class Principal(TenantAwareModel):
     # a closed set, but for CRA's /v1/authentication principal type -- a different API that RBAC does not
     # consume -- so it is not a reason to tighten this column to choices.
     #
-    # Deliberately unindexed. Nothing filters on it yet, and indexing it here would build two indexes
-    # inside the ALTER TABLE's transaction, holding a lock on a table that is on the request path. When a
-    # filter does arrive, the index can be added on its own with AddIndexConcurrently -- and its shape
-    # chosen then, since a column holding one value or NULL is a poor fit for a plain b-tree.
+    # Deliberately unindexed even though the V2 list filters (added alongside this column) query it. Those
+    # filters are always tenant-scoped -- they ride the tenant index -- and only service access token rows
+    # are non-NULL, a small subset of a tenant's principals, so the filtered scan stays cheap. Indexing here
+    # would also hold a lock on a request-path table inside the ALTER TABLE's transaction. If a listing is
+    # ever measured to need it, add the index on its own with AddIndexConcurrently -- a partial index on
+    # (tenant, service_account_type) WHERE service_account_type IS NOT NULL, since a plain b-tree over one
+    # value or NULL is a poor fit.
     service_account_type = models.CharField(max_length=64, null=True)
 
     def principal_resource_id(self) -> Optional[str]:

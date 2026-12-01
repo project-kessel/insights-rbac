@@ -290,6 +290,7 @@ class GroupV2ListPrincipalsInputSerializer(serializers.Serializer):
     validate_principal_username = staticmethod(normalize_blank_or_none)
     validate_service_account_name = staticmethod(normalize_blank_or_none)
     validate_service_account_description = staticmethod(normalize_blank_or_none)
+    validate_service_account_type = staticmethod(normalize_blank_or_none)
 
     def validate_principal_type(self, value):
         """Fall back to 'user' when omitted or blank."""

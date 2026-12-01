@@ -2226,6 +2226,29 @@ class GroupV2AddPrincipalsViewTest(GroupV2ViewTestBase):
 
         self.assertCountEqual([entry["service_account_id"] for entry in response.json()["data"]], ["sat-new", "xyz"])
 
+    def test_list_member_principals_blank_service_account_type_returns_both_kinds(self):
+        """A blank or whitespace sub-kind filter is treated as omitted, like every other filter parameter.
+
+        Without the normalizer, whitespace would survive as a truthy value and filter every row out.
+        """
+        self._register_service_access_token("sat-new")
+        self.assertEqual(
+            status.HTTP_200_OK, self._add(self.group_b.uuid, {"service_accounts": ["sat-new", "xyz"]}).status_code
+        )
+
+        for blank_value in ("", " "):
+            with self.subTest(filter_value=blank_value):
+                response = self.client.get(
+                    self._principals_url(self.group_b.uuid),
+                    {"principal_type": "service-account", "service_account_type": blank_value},
+                    **self.headers,
+                )
+
+                self.assertEqual(response.status_code, status.HTTP_200_OK)
+                self.assertCountEqual(
+                    [entry["service_account_id"] for entry in response.json()["data"]], ["sat-new", "xyz"]
+                )
+
     def test_add_service_account_populates_missing_user_id(self):
         """An existing service account Principal without a user ID gets it from IT; nothing else changes."""
         response = self._add(self.group_b.uuid, {"service_accounts": ["xyz"]})
