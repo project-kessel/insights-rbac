@@ -491,7 +491,7 @@ def make_consumer_metrics(prefix: str) -> BaseConsumerMetrics:
             "Unix timestamp when the consumer started",
         ),
         consumer_info=Gauge(
-            f"{prefix}_consumer_info",
+            f"{prefix}_info",
             "Consumer running state: 1=running, 0=stopped",
             ["topic", "group_id"],
         ),
