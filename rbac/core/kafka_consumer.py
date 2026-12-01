@@ -530,6 +530,9 @@ class RBACKafkaConsumer(BaseRBACKafkaConsumer[None]):
         else:
             logger.warning("_do_handle_partitions_assigned called with empty partition list")
 
+    def _prepare_for_batch(self, batch: list[ConsumerRecord]) -> None:
+        pass
+
     def _prepare_for_message(self, message, first_message: bool):
         # Check if lock acquisition failed during rebalance
         if self.lock_acquisition_failed:

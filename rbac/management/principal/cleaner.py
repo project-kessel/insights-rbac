@@ -704,6 +704,8 @@ def _make_dlq_producer() -> Optional[RBACProducer]:
             str(e),
         )
 
+        return None
+
 
 class PrincipalKafkaConsumer(BaseRBACKafkaConsumer):
     """Consumer for processing user update events."""

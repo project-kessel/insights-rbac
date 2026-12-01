@@ -982,6 +982,9 @@ class BaseRBACKafkaConsumer[BatchData](abc.ABC):
         success = self._process_message_with_retry(message, batch_data=batch_data)
 
         if success:
+            if self.offset_manager is None:
+                raise RuntimeError("Expected offset_manager not to be None")
+
             # Store offset after successful processing
             self.offset_manager.store(topic_partition, message.offset, message.leader_epoch)
 
@@ -1010,6 +1013,7 @@ class BaseRBACKafkaConsumer[BatchData](abc.ABC):
             )
             return False  # Break loop
 
+    @abc.abstractmethod
     def _prepare_for_batch(self, batch: list[ConsumerRecord]) -> BatchData:
         pass
 
@@ -1023,6 +1027,9 @@ class BaseRBACKafkaConsumer[BatchData](abc.ABC):
         last_committed_offsets = {}
 
         def generate_batches() -> Generator[list[ConsumerRecord], None, None]:
+            if self.consumer is None:
+                raise RuntimeError("Expected consumer not to be None")
+
             batch = []
             batch_start_time = time.monotonic()
 
