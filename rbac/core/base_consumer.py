@@ -25,6 +25,7 @@ import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from threading import RLock
 from typing import Callable, Dict, Generator, Optional
 
 from django.conf import settings
@@ -585,6 +586,8 @@ class BaseRBACKafkaConsumer[BatchData](abc.ABC):
         self.last_activity = time.time()
         self._shutdown_in_progress = False
         self.metrics = metrics
+        self._assignment_lock = RLock()
+        self._expected_partitions = set[TopicPartition]()
 
         if isinstance(batch_config, ConsumerBatched):
             self._batch_size = batch_config.batch_size
@@ -885,8 +888,10 @@ class BaseRBACKafkaConsumer[BatchData](abc.ABC):
         self.metrics.rebalance_events_total.labels(event_type="partitions_revoked").inc()
         logger.info(f"Partitions being revoked: {revoked_partitions}")
 
-        self._maybe_commit_on_revoke()
-        self._do_handle_partitions_revoked(revoked_partitions)
+        with self._assignment_lock:
+            self._maybe_commit_on_revoke()
+            self._do_handle_partitions_revoked(revoked_partitions)
+            self._expected_partitions.difference_update(revoked_partitions)
 
     @abc.abstractmethod
     def _do_handle_partitions_assigned(self, assigned_partitions: list[TopicPartition]):
@@ -906,7 +911,9 @@ class BaseRBACKafkaConsumer[BatchData](abc.ABC):
         self.metrics.rebalance_events_total.labels(event_type="partitions_assigned").inc()
         logger.info(f"Partitions assigned: {assigned_partitions}")
 
-        self._do_handle_partitions_assigned(assigned_partitions)
+        with self._assignment_lock:
+            self._do_handle_partitions_assigned(assigned_partitions)
+            self._expected_partitions.update(assigned_partitions)
 
     def _initialize_partition_offset_tracking(self, topic_partition, last_committed_offsets):
         """Initialize offset tracking for a new partition.
@@ -1045,34 +1052,39 @@ class BaseRBACKafkaConsumer[BatchData](abc.ABC):
                 self.metrics.last_poll_time.set(time.time())
 
                 try:
-                    if initial_batch_data is _not_batched:
-                        effective_batch_data = self._prepare_for_batch([message])
-                    else:
-                        effective_batch_data = initial_batch_data
+                    with self._assignment_lock:
+                        if not (message.topic, message.partition) in self._expected_partitions:
+                            logger.info("Lost partition before processing message")
+                            continue
 
-                    self._prepare_for_message(message=message, first_message=(len(last_committed_offsets) == 0))
+                        if initial_batch_data is _not_batched:
+                            effective_batch_data = self._prepare_for_batch([message])
+                        else:
+                            effective_batch_data = initial_batch_data
 
-                    topic_partition = TopicPartition(message.topic, message.partition)
+                        self._prepare_for_message(message=message, first_message=(len(last_committed_offsets) == 0))
 
-                    # Initialize offset tracking for new partitions
-                    if topic_partition not in last_committed_offsets:
-                        self._initialize_partition_offset_tracking(topic_partition, last_committed_offsets)
+                        topic_partition = TopicPartition(message.topic, message.partition)
 
-                    # Handle tombstone messages
-                    if message.value is None:
-                        self._handle_tombstone_message(message, topic_partition)
-                        continue
+                        # Initialize offset tracking for new partitions
+                        if topic_partition not in last_committed_offsets:
+                            self._initialize_partition_offset_tracking(topic_partition, last_committed_offsets)
 
-                    # Process and commit
-                    should_continue = self._process_and_commit_message(
-                        message=message,
-                        topic_partition=topic_partition,
-                        last_committed_offsets=last_committed_offsets,
-                        batch_data=effective_batch_data,
-                    )
+                        # Handle tombstone messages
+                        if message.value is None:
+                            self._handle_tombstone_message(message, topic_partition)
+                            continue
 
-                    if not should_continue:
-                        return  # Shutdown requested
+                        # Process and commit
+                        should_continue = self._process_and_commit_message(
+                            message=message,
+                            topic_partition=topic_partition,
+                            last_committed_offsets=last_committed_offsets,
+                            batch_data=effective_batch_data,
+                        )
+
+                        if not should_continue:
+                            return  # Shutdown requested
 
                 except Exception as e:
                     # Fail fast on unexpected exceptions

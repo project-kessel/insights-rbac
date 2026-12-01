@@ -23,7 +23,7 @@ from functools import partial
 from time import sleep
 from unittest.mock import MagicMock, Mock, patch
 
-from core.base_consumer import RetryConfig
+from core.base_consumer import RebalanceListener, RetryConfig
 from django.test import override_settings
 from kafka.structs import TopicPartition
 from management.group.definer import seed_group
@@ -357,8 +357,8 @@ class PrincipalKafkaTests(IdentityRequest):
         self.group = Group(name="groupA", tenant=self.tenant)
         self.group.save()
 
-    def _make_consumer(self, dry_run: bool = False) -> PrincipalKafkaConsumer:
-        return PrincipalKafkaConsumer(
+    def _make_consumer(self, dry_run: bool = False, partitions: int = 1) -> PrincipalKafkaConsumer:
+        consumer = PrincipalKafkaConsumer(
             retry_config=RetryConfig(
                 operation_max_retries=3,
                 backoff_factor=2,
@@ -366,6 +366,10 @@ class PrincipalKafkaTests(IdentityRequest):
             ),
             dry_run=dry_run,
         )
+
+        consumer._on_partitions_assigned([TopicPartition(consumer.topic, p) for p in range(partitions)])
+
+        return consumer
 
     def _make_internal_consumer_mock(self, messages):
         messages = list(messages)
@@ -1056,7 +1060,7 @@ class PrincipalKafkaTests(IdentityRequest):
         consumer_instance = self._make_internal_consumer_mock(messages)
         consumer_mock.return_value = consumer_instance
 
-        self._make_consumer().start_consuming()
+        self._make_consumer(partitions=2).start_consuming()
 
         proxy_mock.assert_called_once()
         self.assertEqual(mock_service.update_user.call_count, 2)

@@ -25,6 +25,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 import grpc
+from kafka.structs import TopicPartition
 
 # Ensure the rbac module can be found when running in different environments
 # This MUST be done before any rbac imports
@@ -69,6 +70,11 @@ def _mock_message(value):
     mock.partition = 42
 
     return mock
+
+
+def _assign_topic(consumer: RBACKafkaConsumer):
+    # We don't want to go through the whole locking mechanism.
+    consumer._expected_partitions.add(TopicPartition(consumer.topic, 0))
 
 
 class MessageValidatorTests(TestCase):
@@ -1027,6 +1033,7 @@ class RBACKafkaConsumerTests(TestCase):
 
             mock_process.side_effect = side_effect
 
+            _assign_topic(consumer)
             consumer.start_consuming()
 
             mock_process.assert_called_once()
@@ -1741,11 +1748,14 @@ class FencingTokenRebalanceTests(TestCase):
         """
         from unittest.mock import MagicMock
 
+        _assign_topic(self.consumer)
+
         # Arrange: Construct consumer in a "failed" state
         self.consumer.lock_acquisition_failed = True
 
         # Create a mock message
         mock_message = MagicMock()
+        mock_message.topic = self.consumer.topic
         mock_message.partition = 0
         mock_message.offset = 100
 
