@@ -1115,6 +1115,48 @@ class PrincipalKafkaTests(IdentityRequest):
         # Just to be sure.
         mock_service.update_user.assert_called()
 
+    @patch("management.principal.cleaner.get_tenant_bootstrap_service")
+    @patch("management.principal.proxy.PrincipalProxy.request_filtered_principals")
+    @patch("core.base_consumer.KafkaConsumer")
+    @patch("management.principal.cleaner.settings.KAFKA_PRINCIPAL_CLEANUP_TOPIC", "test-topic")
+    @override_settings(KAFKA_PRINCIPAL_CLEANUP_BATCH_TIMEOUT_MS=5000)
+    def test_cleanup_ignore_revoked_partitions(self, consumer_mock, proxy_mock, bootstrap_mock):
+        """Test that normal mode (not dry-run) calls bootstrap_service.update_user()."""
+        proxy_mock.return_value = {
+            "status_code": 200,
+            "data": [
+                {
+                    "user_id": 56780000,
+                    "org_id": "17685860",
+                    "username": "principal-test",
+                    "is_org_admin": False,
+                    "is_active": False,
+                }
+            ],
+        }
+
+        consumer_instance = MagicMock()
+        consumer_instance.__iter__.return_value = iter(
+            [
+                create_mock_kafka_message(KAFKA_MESSAGE_BODY, partition=0),
+                create_mock_kafka_message(KAFKA_MESSAGE_BODY, partition=1),
+                create_mock_kafka_message(KAFKA_MESSAGE_BODY, partition=2),
+            ]
+        )
+        consumer_mock.return_value = consumer_instance
+
+        # Mock bootstrap service
+        mock_service = MagicMock()
+        bootstrap_mock.return_value = mock_service
+
+        mock_service.update_user.assert_not_called()
+        consumer = self._make_consumer(dry_run=False, partitions=3)
+        consumer._on_partitions_revoked([TopicPartition(consumer.topic, 1)])
+        consumer.start_consuming()
+
+        # Should have been called only for partitions 0 and 2.
+        self.assertEqual(mock_service.update_user.call_count, 2)
+
 
 @override_settings(V2_BOOTSTRAP_TENANT=True, PRINCIPAL_CLEANUP_UPDATE_ENABLED_KAFKA=True)
 class PrincipalKafkaTestsWithV2TenantBootstrap(PrincipalKafkaTests):
