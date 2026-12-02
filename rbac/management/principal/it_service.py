@@ -757,21 +757,28 @@ class ITService:
         if not missing:
             return
 
+        # Counted from the UPDATE row counts rather than len(missing): each statement runs on its own
+        # (there is no surrounding transaction), so a failure mid-loop leaves the earlier rows written,
+        # and the NULL guard means a concurrent write can win a row and make its count zero. Both logs
+        # report what actually happened rather than what was attempted.
+        reconciled = 0
         try:
             for pk, service_account_type in missing:
-                Principal.objects.filter(pk=pk, service_account_type__isnull=True).update(
+                reconciled += Principal.objects.filter(pk=pk, service_account_type__isnull=True).update(
                     service_account_type=service_account_type
                 )
         except Exception:
             # Reconciliation is opportunistic: the next listing will try again. Never turn a failed
             # backfill into a failed read for the caller.
             LOGGER.warning(
-                "Failed to reconcile service account types for %d principal(s).",
+                "Reconciled the service account type for %d of %d principal(s) before a failure; "
+                "the rest retry on the next listing.",
+                reconciled,
                 len(missing),
                 exc_info=True,
             )
         else:
-            LOGGER.info("Reconciled the service account type for %d principal(s).", len(missing))
+            LOGGER.info("Reconciled the service account type for %d principal(s).", reconciled)
 
     def _get_mock_service_accounts(self, service_account_principals: Iterable[Principal]) -> list[dict]:
         """Mock an IT service call which returns service accounts. Useful for development or testing.

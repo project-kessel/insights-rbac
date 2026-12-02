@@ -39,6 +39,7 @@ from management.principal.it_service_mocks import (
 from management.principal.model import Principal
 from rest_framework import serializers, status
 from tests.identity_request import IdentityRequest
+from tests.logging_util import enable_logging
 
 from api.models import Tenant, User
 
@@ -2237,13 +2238,18 @@ class ITServiceTests(IdentityRequest):
         principal = self._saved_service_account(client_id)
 
         with mock.patch.object(Principal.objects, "filter", side_effect=Exception("database is sulking")):
-            results = self.it_service._merge_principals_it_service_accounts(
-                service_account_principals={client_id: principal},
-                it_service_accounts=[
-                    {"clientId": client_id, "service_account_type": MOCK_SERVICE_ACCOUNT_TYPE_SERVICE_ACCESS_TOKEN}
-                ],
-                options={},
-            )
+            with enable_logging(), self.assertLogs("management.principal.it_service", level="WARNING") as logs:
+                results = self.it_service._merge_principals_it_service_accounts(
+                    service_account_principals={client_id: principal},
+                    it_service_accounts=[
+                        {"clientId": client_id, "service_account_type": MOCK_SERVICE_ACCOUNT_TYPE_SERVICE_ACCESS_TOKEN}
+                    ],
+                    options={},
+                )
+
+        # The counts in the failure log must reflect what actually happened: this failure happens
+        # before any write, so 0 of 1 -- not the attempted total presented as failures.
+        self.assertIn("Reconciled the service account type for 0 of 1 principal(s)", logs.output[0])
 
         self.assertEqual(1, len(results), "the listing must still be returned when the backfill fails")
         self.assertEqual(client_id, results[0]["clientId"])
