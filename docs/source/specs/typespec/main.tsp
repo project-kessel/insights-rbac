@@ -2315,7 +2315,8 @@ namespace Groups {
             principal_type, which stays "service-account" for both kinds. Applied before pagination, so
             counts and page boundaries reflect the filter. Omit to return both kinds; service accounts
             whose sub-kind has not been learned from the identity service yet are only returned when this
-            filter is omitted.
+            filter is omitted. Only used when principal_type is "service-account" or "all"; under the
+            principal_type default of "user" it has no effect.
             """)
         @query service_account_type?: string;
         @doc("Check membership of specific service account client IDs (comma-separated). Incompatible with other filter parameters. Returns only the matching service accounts that are members of this group.")

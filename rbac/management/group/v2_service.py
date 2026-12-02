@@ -299,8 +299,11 @@ class GroupV2Service:
         # "service-account" for both kinds. Applied before pagination so counts match the rows returned.
         # Principals whose sub-kind is still unknown are excluded: this asks for a specific kind, and NULL
         # is not a claim that the principal is not of that kind.
+        # Only used when principal_type is 'service-account' or 'all' (per the TypeSpec contract), matching
+        # service_account_name/description below: under the principal_type default of 'user' the queryset is
+        # already narrowed to users, and ANDing a sub-kind onto it would silently return nothing.
         service_account_type = params.get("service_account_type")
-        if service_account_type:
+        if service_account_type and principal_type != Principal.Types.USER:
             queryset = queryset.filter(service_account_type=service_account_type)
 
         for field in ("username", "principal_username"):

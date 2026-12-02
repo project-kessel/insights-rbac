@@ -2249,6 +2249,31 @@ class GroupV2AddPrincipalsViewTest(GroupV2ViewTestBase):
                     [entry["service_account_id"] for entry in response.json()["data"]], ["sat-new", "xyz"]
                 )
 
+    def test_list_member_principals_service_account_type_noop_under_user_default(self):
+        """The sub-kind filter has no effect under the principal_type default of 'user'.
+
+        ANDing a sub-kind onto the user default would silently return nothing, so the filter is skipped
+        for that case, matching service_account_name/description and the TypeSpec contract.
+        """
+        self._register_service_access_token("sat-new")
+        self.assertEqual(
+            status.HTTP_200_OK, self._add(self.group_b.uuid, {"service_accounts": ["sat-new"]}).status_code
+        )
+        self.assertEqual(status.HTTP_200_OK, self._add(self.group_b.uuid, {"usernames": ["user_1"]}).status_code)
+
+        response = self.client.get(
+            self._principals_url(self.group_b.uuid),
+            {"service_account_type": MOCK_SERVICE_ACCOUNT_TYPE_SERVICE_ACCESS_TOKEN},
+            **self.headers,
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            [entry["username"] for entry in response.json()["data"]],
+            ["user_1"],
+            "under the user default the sub-kind filter must be a documented no-op, not an empty AND",
+        )
+
     def test_add_service_account_populates_missing_user_id(self):
         """An existing service account Principal without a user ID gets it from IT; nothing else changes."""
         response = self._add(self.group_b.uuid, {"service_accounts": ["xyz"]})

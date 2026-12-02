@@ -276,7 +276,8 @@ class GroupV2ListPrincipalsInputSerializer(serializers.Serializer):
         help_text=(
             "Filter service accounts by their sub-kind, e.g. 'service_access_token'. Omit to return both "
             "kinds. Principals whose sub-kind has not been learned from the identity service are only "
-            "returned when this filter is omitted."
+            "returned when this filter is omitted. Only used when principal_type is 'service-account' or "
+            "'all'."
         ),
     )
     service_account_client_ids = serializers.CharField(

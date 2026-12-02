@@ -922,7 +922,7 @@
             "name": "service_account_type",
             "in": "query",
             "required": false,
-            "description": "Filter service accounts by their sub-kind, e.g. \"service_access_token\". Independent of\nprincipal_type, which stays \"service-account\" for both kinds. Applied before pagination, so\ncounts and page boundaries reflect the filter. Omit to return both kinds; service accounts\nwhose sub-kind has not been learned from the identity service yet are only returned when this\nfilter is omitted.",
+            "description": "Filter service accounts by their sub-kind, e.g. \"service_access_token\". Independent of\nprincipal_type, which stays \"service-account\" for both kinds. Applied before pagination, so\ncounts and page boundaries reflect the filter. Omit to return both kinds; service accounts\nwhose sub-kind has not been learned from the identity service yet are only returned when this\nfilter is omitted. Only used when principal_type is \"service-account\" or \"all\"; under the\nprincipal_type default of \"user\" it has no effect.",
             "schema": {
               "type": "string"
             },
