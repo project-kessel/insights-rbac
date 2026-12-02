@@ -711,7 +711,74 @@ class ITService:
             except KeyError:
                 continue
 
+        self._reconcile_service_account_types(service_account_principals, it_service_accounts)
+
         return service_accounts
+
+    @staticmethod
+    def _reconcile_service_account_types(
+        service_account_principals: dict[str, Principal], it_service_accounts: list[dict]
+    ) -> None:
+        """Fill in any service account sub-kinds this response taught us, for principals still missing one.
+
+        V2 surfaces read the database rather than IT, so they can only distinguish a service access token
+        once the sub-kind is stored. Two paths store it at write time, but neither covers a principal that
+        has never been added to a group since -- management.utils.get_principal creates service-account
+        principals from a username alone, with no IT payload to read, so new NULLs keep appearing.
+
+        This closes that gap from the read path, which is the only place RBAC holds both a principal and a
+        bearer token for IT. A standalone job cannot: RBAC has no service-account credentials of its own for
+        the identity service, only for the Inventory API, and ITSSOTokenValidator validates inbound tokens
+        rather than minting one. Asking for new credentials to run a job that would re-fetch exactly what
+        this call already has in hand is not a trade worth making.
+
+        Writes are guarded on the column still being NULL in the database, so a concurrent write wins rather
+        than being clobbered, and are never allowed to fail the read they are riding on.
+        """
+        missing: list[tuple[int, str]] = []
+
+        for it_service_account in it_service_accounts:
+            service_account_type = it_service_account.get("service_account_type")
+            if not service_account_type:
+                # IT omits the attribute for an ordinary service account (CIAM-ADR-00090), so there is
+                # nothing to learn here. NULL already carries that meaning.
+                continue
+
+            # The merge loop above skips IT rows without a clientId, and an opportunistic backfill must
+            # not turn such a row into a KeyError that fails the whole listing.
+            client_id = it_service_account.get("clientId")
+            if not client_id:
+                continue
+
+            principal = service_account_principals.get(client_id)
+            if principal is not None and principal.pk is not None and principal.service_account_type is None:
+                missing.append((principal.pk, service_account_type))
+
+        if not missing:
+            return
+
+        # Counted from the UPDATE row counts rather than len(missing): each statement runs on its own
+        # (there is no surrounding transaction), so a failure mid-loop leaves the earlier rows written,
+        # and the NULL guard means a concurrent write can win a row and make its count zero. Both logs
+        # report what actually happened rather than what was attempted.
+        reconciled = 0
+        try:
+            for pk, service_account_type in missing:
+                reconciled += Principal.objects.filter(pk=pk, service_account_type__isnull=True).update(
+                    service_account_type=service_account_type
+                )
+        except Exception:
+            # Reconciliation is opportunistic: the next listing will try again. Never turn a failed
+            # backfill into a failed read for the caller.
+            LOGGER.warning(
+                "Reconciled the service account type for %d of %d principal(s) before a failure; "
+                "the rest retry on the next listing.",
+                reconciled,
+                len(missing),
+                exc_info=True,
+            )
+        else:
+            LOGGER.info("Reconciled the service account type for %d principal(s).", reconciled)
 
     def _get_mock_service_accounts(self, service_account_principals: Iterable[Principal]) -> list[dict]:
         """Mock an IT service call which returns service accounts. Useful for development or testing.

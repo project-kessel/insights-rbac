@@ -22,7 +22,9 @@ from unittest import mock
 
 import requests
 from django.conf import settings
+from django.db import connection
 from django.test import override_settings
+from django.test.utils import CaptureQueriesContext
 from management.group.model import Group
 from management.principal.it_service import (
     ITService,
@@ -37,6 +39,7 @@ from management.principal.it_service_mocks import (
 from management.principal.model import Principal
 from rest_framework import serializers, status
 from tests.identity_request import IdentityRequest
+from tests.logging_util import enable_logging
 
 from api.models import Tenant, User
 
@@ -2132,6 +2135,157 @@ class ITServiceTests(IdentityRequest):
         transformed_accounts = self.it_service._get_mock_service_accounts(principals)
         self.assertEqual("service-account-user-id", transformed_accounts[0]["userId"])
         self.assertNotIn("userId", transformed_accounts[1])
+
+    def _saved_service_account(self, client_id: str, service_account_type=None) -> Principal:
+        """Create a stored service account principal for the reconciliation tests."""
+        return Principal.objects.create(
+            username=f"service-account-{client_id}",
+            service_account_id=client_id,
+            type=Principal.Types.SERVICE_ACCOUNT,
+            service_account_type=service_account_type,
+            tenant=self.tenant,
+        )
+
+    def test_merge_reconciles_a_missing_service_account_type(self) -> None:
+        """Test that listing fills in a sub-kind the database does not have yet.
+
+        V2 reads the database, so it can only distinguish a service access token once this column is set.
+        A principal created from a username alone never sees an IT payload, so without this it would stay
+        NULL forever. The read path is the only place RBAC holds both the principal and a bearer token for
+        IT -- there are no service-account credentials of its own to run a job with.
+        """
+        client_id = str(uuid.uuid4())
+        principal = self._saved_service_account(client_id)
+
+        results = self.it_service._merge_principals_it_service_accounts(
+            service_account_principals={client_id: principal},
+            it_service_accounts=[
+                {"clientId": client_id, "service_account_type": MOCK_SERVICE_ACCOUNT_TYPE_SERVICE_ACCESS_TOKEN}
+            ],
+            options={},
+        )
+
+        self.assertEqual(1, len(results))
+        self.assertEqual(client_id, results[0]["clientId"])
+        self.assertEqual(principal.username, results[0]["username"])
+        self.assertEqual(MOCK_SERVICE_ACCOUNT_TYPE_SERVICE_ACCESS_TOKEN, results[0]["service_account_type"])
+
+        principal.refresh_from_db()
+        self.assertEqual(MOCK_SERVICE_ACCOUNT_TYPE_SERVICE_ACCESS_TOKEN, principal.service_account_type)
+
+    def test_merge_does_not_overwrite_a_known_service_account_type(self) -> None:
+        """Test that an already-stored sub-kind is left alone rather than rewritten on every listing."""
+        client_id = str(uuid.uuid4())
+        principal = self._saved_service_account(client_id, service_account_type="already-stored")
+
+        results = self.it_service._merge_principals_it_service_accounts(
+            service_account_principals={client_id: principal},
+            it_service_accounts=[
+                {"clientId": client_id, "service_account_type": MOCK_SERVICE_ACCOUNT_TYPE_SERVICE_ACCESS_TOKEN}
+            ],
+            options={},
+        )
+
+        self.assertEqual(1, len(results))
+        self.assertEqual(client_id, results[0]["clientId"])
+        self.assertEqual(principal.username, results[0]["username"])
+        # The response still reflects what IT sent; only the stored value is preserved.
+        self.assertEqual(MOCK_SERVICE_ACCOUNT_TYPE_SERVICE_ACCESS_TOKEN, results[0]["service_account_type"])
+
+        principal.refresh_from_db()
+        self.assertEqual("already-stored", principal.service_account_type)
+
+    def test_merge_does_not_reconcile_an_ordinary_service_account(self) -> None:
+        """Test that an ordinary service account is left NULL and costs no write.
+
+        IT omits the attribute for one (CIAM-ADR-00090), so there is nothing to learn. Writing a row per
+        listing for every ordinary service account would be pure cost on a read path.
+        """
+        client_id = str(uuid.uuid4())
+        principal = self._saved_service_account(client_id)
+
+        with CaptureQueriesContext(connection) as queries:
+            results = self.it_service._merge_principals_it_service_accounts(
+                service_account_principals={client_id: principal},
+                it_service_accounts=[{"clientId": client_id}],
+                options={},
+            )
+
+        self.assertEqual(1, len(results))
+        self.assertEqual(client_id, results[0]["clientId"])
+        self.assertEqual(principal.username, results[0]["username"])
+        self.assertNotIn("service_account_type", results[0])
+
+        principal.refresh_from_db()
+        self.assertIsNone(principal.service_account_type)
+        self.assertEqual(
+            [],
+            [
+                q["sql"]
+                for q in queries.captured_queries
+                if q["sql"].lstrip().startswith('UPDATE "management_principal"')
+            ],
+            "an ordinary service account must not trigger a write",
+        )
+
+    def test_merge_reconciliation_failure_does_not_break_the_listing(self) -> None:
+        """Test that a failed backfill still returns the listing.
+
+        Reconciliation rides along on a read. The next listing will try again, so a write failure must
+        never become a failed response for the caller.
+        """
+        client_id = str(uuid.uuid4())
+        principal = self._saved_service_account(client_id)
+
+        with mock.patch.object(Principal.objects, "filter", side_effect=Exception("database is sulking")):
+            with enable_logging(), self.assertLogs("management.principal.it_service", level="WARNING") as logs:
+                results = self.it_service._merge_principals_it_service_accounts(
+                    service_account_principals={client_id: principal},
+                    it_service_accounts=[
+                        {"clientId": client_id, "service_account_type": MOCK_SERVICE_ACCOUNT_TYPE_SERVICE_ACCESS_TOKEN}
+                    ],
+                    options={},
+                )
+
+        # The counts in the failure log must reflect what actually happened: this failure happens
+        # before any write, so 0 of 1 -- not the attempted total presented as failures.
+        self.assertIn("Reconciled the service account type for 0 of 1 principal(s)", logs.output[0])
+
+        self.assertEqual(1, len(results), "the listing must still be returned when the backfill fails")
+        self.assertEqual(client_id, results[0]["clientId"])
+        self.assertEqual(MOCK_SERVICE_ACCOUNT_TYPE_SERVICE_ACCESS_TOKEN, results[0]["service_account_type"])
+
+        principal.refresh_from_db()
+        self.assertIsNone(principal.service_account_type, "a failed backfill must not leave a half-written sub-kind")
+
+    def test_merge_reconciliation_skips_it_rows_without_a_client_id(self) -> None:
+        """Test that an IT row with a sub-kind but no client ID cannot fail the listing.
+
+        The merge loop skips such rows, so reconciliation must skip them too rather than raising a KeyError
+        outside the write guard: an opportunistic backfill must never fail the read it rides on. A row the
+        merge did identify is still reconciled normally.
+        """
+        client_id = str(uuid.uuid4())
+        principal = self._saved_service_account(client_id)
+
+        results = self.it_service._merge_principals_it_service_accounts(
+            service_account_principals={client_id: principal},
+            it_service_accounts=[
+                {"service_account_type": MOCK_SERVICE_ACCOUNT_TYPE_SERVICE_ACCESS_TOKEN},
+                {"clientId": client_id, "service_account_type": MOCK_SERVICE_ACCOUNT_TYPE_SERVICE_ACCESS_TOKEN},
+            ],
+            options={},
+        )
+
+        self.assertEqual(1, len(results), "only the row with a client ID is part of the listing")
+        self.assertEqual(client_id, results[0]["clientId"])
+
+        principal.refresh_from_db()
+        self.assertEqual(
+            MOCK_SERVICE_ACCOUNT_TYPE_SERVICE_ACCESS_TOKEN,
+            principal.service_account_type,
+            "the identified row must still be reconciled",
+        )
 
     def test_merge_principals_it_service_accounts_keeps_service_access_token_fields(self) -> None:
         """Test that merging the IT service accounts with our principals does not drop the new fields."""
