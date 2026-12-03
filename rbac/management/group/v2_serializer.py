@@ -268,6 +268,18 @@ class GroupV2ListPrincipalsInputSerializer(serializers.Serializer):
     )
     service_account_name = serializers.CharField(required=False, allow_blank=True)
     service_account_description = serializers.CharField(required=False, allow_blank=True)
+    # Separate axis from principal_type, which stays "service-account" for both kinds. Needed server-side
+    # rather than client-side so that pagination and counts stay correct when the console lists one kind.
+    service_account_type = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        help_text=(
+            "Filter service accounts by their sub-kind, e.g. 'service_access_token'. Omit to return both "
+            "kinds. Principals whose sub-kind has not been learned from the identity service are only "
+            "returned when this filter is omitted. Only used when principal_type is 'service-account' or "
+            "'all'."
+        ),
+    )
     service_account_client_ids = serializers.CharField(
         required=False,
         allow_blank=True,
@@ -279,6 +291,7 @@ class GroupV2ListPrincipalsInputSerializer(serializers.Serializer):
     validate_principal_username = staticmethod(normalize_blank_or_none)
     validate_service_account_name = staticmethod(normalize_blank_or_none)
     validate_service_account_description = staticmethod(normalize_blank_or_none)
+    validate_service_account_type = staticmethod(normalize_blank_or_none)
 
     def validate_principal_type(self, value):
         """Fall back to 'user' when omitted or blank."""

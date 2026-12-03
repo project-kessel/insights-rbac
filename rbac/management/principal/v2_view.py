@@ -61,6 +61,14 @@ class PrincipalV2ViewSet(BaseV2ViewSet):
         if principal_type:
             queryset = queryset.filter(type=principal_type)
 
+        # Independent of "type": a service access token is still type="service-account", so this narrows
+        # within service accounts rather than replacing the type filter. Principals whose sub-kind is
+        # still unknown are excluded here, because this asks for a specific kind and NULL is not a claim
+        # that the principal is not of that kind.
+        service_account_type = validated.get("service_account_type")
+        if service_account_type:
+            queryset = queryset.filter(service_account_type=service_account_type)
+
         username = validated.get("username")
         if username:
             queryset = v2_name_filter(queryset, username, field="username")

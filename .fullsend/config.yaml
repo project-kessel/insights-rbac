@@ -7,7 +7,7 @@ tracker:
         project: RHCLOUD
         allowed_targets: {}
         poll:
-            enabled: false
+            enabled: true
             query: labels = "repo:project-kessel/insights-rbac" AND statusCategory != Done ORDER BY updated DESC
 runtime: pi
 roles:
