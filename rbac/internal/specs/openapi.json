@@ -414,7 +414,7 @@
           "Role"
         ],
         "summary": "List the roles for a group in a tenant",
-        "description": "By default, responses are sorted in ascending order by role name",
+        "description": "List roles assigned through V2 role bindings. Name filtering and default ascending ordering use the integration role name, which comes from the linked V1 role when present.",
         "operationId": "listRolesForGroup",
         "parameters": [
           {
@@ -502,29 +502,32 @@
                 },
                 "example": {
                   "meta": {
-                    "count": 1
+                    "count": 1,
+                    "limit": 10,
+                    "offset": 0
                   },
                   "links": {
-                    "first": "/integrations/tenant/12345/groups/uuid/roles/?offset=0&limit=10",
+                    "first": "/_private/api/v1/integrations/tenant/12345/groups/a8d33564-628f-4eba-bd59-6a2948bfb31e/roles/?limit=10&offset=0",
                     "next": null,
                     "previous": null,
-                    "last": "/integrations/tenant/12345/groups/uuid/roles/?offset=0&limit=10"
+                    "last": "/_private/api/v1/integrations/tenant/12345/groups/a8d33564-628f-4eba-bd59-6a2948bfb31e/roles/?limit=10&offset=0"
                   },
                   "data": [
                     {
-                      "name": "Catalog Administrator",
-                      "display_name": "Catalog Administrator",
-                      "uuid": "a8d33564-628f-4eba-bd59-6a2948bfb31e",
+                      "name": "OCM Cluster Owner Local Test",
+                      "display_name": "OCM Cluster Owner Local Test",
+                      "description": "This role provides cluster owner permission.",
+                      "uuid": "0197566f-5948-7e51-909a-8a37def3ed3f",
                       "system": true,
                       "platform_default": false,
                       "admin_default": false,
-                      "policyCount": 1,
-                      "accessCount": 5,
-                      "applications": [
-                        "catalog"
-                      ],
-                      "created": "2019-01-21T17:32:28Z",
-                      "modified": "2019-03-04T07:25:58Z"
+                      "policyCount": 0,
+                      "accessCount": 0,
+                      "applications": [],
+                      "created": "2025-06-08T17:32:28Z",
+                      "modified": "2025-06-08T17:32:28Z",
+                      "external_role_id": "ClusterOwner",
+                      "external_tenant": "ocm"
                     }
                   ]
                 }
@@ -1035,7 +1038,7 @@
             "name": "modified_only",
             "in": "query",
             "required": false,
-            "description": "Parameter for filtering tenants by those with group or role modifications.",
+            "description": "When true, include only tenants with at least one non-system group or custom V2 role.",
             "schema": {
               "default": false,
               "type": "boolean"

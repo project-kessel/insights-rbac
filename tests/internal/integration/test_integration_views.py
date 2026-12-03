@@ -24,6 +24,7 @@ from unittest.mock import patch
 from api.models import User, Tenant
 from management.models import Group, Policy, Principal, Role
 from management.role.v2_model import RoleV2
+from management.role_binding.model import RoleBinding, RoleBindingGroup
 from tests.identity_request import IdentityRequest
 
 
@@ -65,42 +66,38 @@ class IntegrationViewsTests(IdentityRequest):
         group.policies.add(policy)
         group.save()
 
-        group = Group(name="Group All", system=True, tenant=self.tenant)
-        group.save()
+        group_all = Group.objects.create(name="Group All", system=True, tenant=self.tenant)
         for principal in test_principals:
-            group.principals.add(Principal.objects.get(username=principal))
-        policy = Policy.objects.create(name="All Policy", group=group, tenant=self.tenant)
+            group_all.principals.add(Principal.objects.get(username=principal))
+        policy = Policy.objects.create(name="All Policy", group=group_all, tenant=self.tenant)
         for role in test_roles:
             policy.roles.add(Role.objects.get(name=role))
-        group.policies.add(policy)
-        group.save()
 
-        group = Group(name="Group A", system=True, tenant=self.tenant)
-        group.save()
-        group.principals.add(Principal.objects.get(username="user_admin"))
-        group.principals.add(Principal.objects.get(username="user_a"))
-        policy = Policy.objects.create(name="A Policy", group=group, tenant=self.tenant)
+        group_a = Group.objects.create(name="Group A", system=True, tenant=self.tenant)
+        group_a.principals.add(Principal.objects.get(username="user_admin"))
+        group_a.principals.add(Principal.objects.get(username="user_a"))
+        policy = Policy.objects.create(name="A Policy", group=group_a, tenant=self.tenant)
         policy.roles.add(Role.objects.get(name="Role A"))
-        group.policies.add(policy)
-        group.save()
+
+        for role_name in test_roles:
+            role_v2 = RoleV2.objects.create(name=role_name, type=RoleV2.Types.SEEDED, tenant=self.tenant)
+            binding = RoleBinding.objects.create(
+                role=role_v2, tenant=self.tenant, resource_type="workspace", resource_id=str(uuid.uuid4())
+            )
+            RoleBindingGroup.objects.create(binding=binding, group=group_all)
+            if role_name == "Role A":
+                RoleBindingGroup.objects.create(binding=binding, group=group_a)
 
         self.modifiedTenant1 = Tenant.objects.create(tenant_name="Modified Group", org_id=1111)
-        modifiedTenant1Group = Group.objects.create(
-            system=False, name="modifiedTenant1Group", tenant=self.modifiedTenant1
-        )
+        Group.objects.create(system=False, name="modifiedTenant1Group", tenant=self.modifiedTenant1)
         self.modifiedTenant2 = Tenant.objects.create(tenant_name="Modified Role", org_id=1212)
-        self.modifiedTenant2V1Role = Role.objects.create(
-            system=False, name="modifiedTenant2Role", tenant=self.modifiedTenant2
-        )
-        self.modifiedTenant2Role = RoleV2.objects.create(
-            name="modifiedTenant2RoleV2", type=RoleV2.Types.CUSTOM, tenant=self.modifiedTenant2
-        )
+        RoleV2.objects.create(name="modifiedTenant2RoleV2", type=RoleV2.Types.CUSTOM, tenant=self.modifiedTenant2)
 
     def tearDown(self):
         """Tear down internal viewset tests."""
+        RoleV2.objects.all().delete()
         Group.objects.all().delete()
         Role.objects.all().delete()
-        RoleV2.objects.all().delete()
         Policy.objects.all().delete()
         # Clear the principal cache to avoid test isolation issues
         from management.utils import PRINCIPAL_CACHE
@@ -457,18 +454,15 @@ class IntegrationViewsTests(IdentityRequest):
         self.assertEqual(response.data.get("meta").get("count"), 1)
 
     def test_tenants(self):
-        """Test that we get tenants back on /tenant/"""
-        response = self.client.get(
-            f"/_private/api/v1/integrations/tenant/",
-            **self.request.META,
-            follow=True,
-        )
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(response.data.get("meta").get("count"), 4)
+        """Return all tenants when modified_only is false or omitted."""
+        for query in ("", "?modified_only=false"):
+            with self.subTest(query=query):
+                response = self.client.get(f"/_private/api/v1/integrations/tenant/{query}", **self.request.META)
+                self.assertEqual(response.status_code, status.HTTP_200_OK)
+                self.assertEqual(response.data["meta"]["count"], 4)
 
-    @patch("internal.integration.views.FEATURE_FLAGS.is_ocm_v2_enabled_global", return_value=False)
-    def test_tenants_modified_v1_flag_disabled(self, mock_flag):
-        """Test that modified_only returns tenants with non-system groups or V1 roles when flag is disabled."""
+    def test_tenants_modified(self):
+        """Return tenants with a non-system group or a custom V2 role."""
         response = self.client.get(
             "/_private/api/v1/integrations/tenant/?modified_only=true",
             **self.request.META,
@@ -479,41 +473,9 @@ class IntegrationViewsTests(IdentityRequest):
         expected_org_ids = [t.org_id for t in [self.modifiedTenant1, self.modifiedTenant2]]
         actual_org_ids = [t["org_id"] for t in response.data.get("data")]
         self.assertEqual(sorted(expected_org_ids), sorted(actual_org_ids))
-        mock_flag.assert_called_once_with()
 
-    @patch("internal.integration.views.FEATURE_FLAGS.is_ocm_v2_enabled_global", return_value=True)
-    def test_tenants_modified_v2_flag_enabled(self, mock_flag):
-        """Test that modified_only returns tenants with non-system groups or custom V2 roles when flag is enabled."""
-        response = self.client.get(
-            "/_private/api/v1/integrations/tenant/?modified_only=true",
-            **self.request.META,
-            follow=True,
-        )
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(response.data.get("meta").get("count"), 2)
-        expected_org_ids = [t.org_id for t in [self.modifiedTenant1, self.modifiedTenant2]]
-        actual_org_ids = [t["org_id"] for t in response.data.get("data")]
-        self.assertEqual(sorted(expected_org_ids), sorted(actual_org_ids))
-        mock_flag.assert_called_once_with()
-
-    @patch("internal.integration.views.FEATURE_FLAGS.is_ocm_v2_enabled_global", return_value=False)
-    def test_tenants_modified_v1_only_role_detected(self, mock_flag):
-        """Test that a V1-only non-system role is detected when flag is disabled."""
-        v1_tenant = Tenant.objects.create(tenant_name="V1 Only", org_id=5555)
-        Role.objects.create(system=False, name="v1OnlyRole", tenant=v1_tenant)
-
-        response = self.client.get(
-            "/_private/api/v1/integrations/tenant/?modified_only=true",
-            **self.request.META,
-            follow=True,
-        )
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        returned_org_ids = [t["org_id"] for t in response.data.get("data")]
-        self.assertIn(int(v1_tenant.org_id), returned_org_ids)
-
-    @patch("internal.integration.views.FEATURE_FLAGS.is_ocm_v2_enabled_global", return_value=True)
-    def test_tenants_modified_v1_only_role_excluded_when_v2(self, mock_flag):
-        """Test that a V1-only non-system role is NOT detected when flag is enabled."""
+    def test_tenants_modified_v1_only_role_excluded(self):
+        """Exclude tenants whose only modification is a V1 role."""
         v1_tenant = Tenant.objects.create(tenant_name="V1 Only No V2", org_id=6666)
         Role.objects.create(system=False, name="v1OnlyRoleExcluded", tenant=v1_tenant)
 
@@ -526,8 +488,7 @@ class IntegrationViewsTests(IdentityRequest):
         returned_org_ids = [t["org_id"] for t in response.data.get("data")]
         self.assertNotIn(int(v1_tenant.org_id), returned_org_ids)
 
-    @patch("internal.integration.views.FEATURE_FLAGS.is_ocm_v2_enabled_global", return_value=True)
-    def test_tenants_modified_seeded_role_excluded(self, mock_flag):
+    def test_tenants_modified_seeded_role_excluded(self):
         """Test that tenants with only seeded V2 roles are not considered modified."""
         seeded_tenant = Tenant.objects.create(tenant_name="Seeded Only", org_id=3333)
         RoleV2.objects.create(name="seededRole", type=RoleV2.Types.SEEDED, tenant=seeded_tenant)
@@ -541,39 +502,8 @@ class IntegrationViewsTests(IdentityRequest):
         returned_org_ids = [t["org_id"] for t in response.data.get("data")]
         self.assertNotIn(int(seeded_tenant.org_id), returned_org_ids)
 
-    @patch("internal.integration.views.FEATURE_FLAGS.is_ocm_v2_enabled_global", return_value=True)
-    def test_tenants_modified_custom_v2_role_detected(self, mock_flag):
-        """Test that a tenant with a custom V2 role is detected as modified when flag is enabled."""
-        custom_tenant = Tenant.objects.create(tenant_name="Custom V2", org_id=4444)
-        RoleV2.objects.create(name="customRole", type=RoleV2.Types.CUSTOM, tenant=custom_tenant)
-
-        response = self.client.get(
-            "/_private/api/v1/integrations/tenant/?modified_only=true",
-            **self.request.META,
-            follow=True,
-        )
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        returned_org_ids = [t["org_id"] for t in response.data.get("data")]
-        self.assertIn(int(custom_tenant.org_id), returned_org_ids)
-
-    @patch("internal.integration.views.FEATURE_FLAGS.is_ocm_v2_enabled_global", return_value=False)
-    def test_tenants_modified_non_system_group_always_detected(self, mock_flag):
-        """Test that non-system groups are detected regardless of flag state."""
-        group_tenant = Tenant.objects.create(tenant_name="Group Only", org_id=7777)
-        Group.objects.create(system=False, name="nonSystemGroup", tenant=group_tenant)
-
-        response = self.client.get(
-            "/_private/api/v1/integrations/tenant/?modified_only=true",
-            **self.request.META,
-            follow=True,
-        )
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        returned_org_ids = [t["org_id"] for t in response.data.get("data")]
-        self.assertIn(int(group_tenant.org_id), returned_org_ids)
-
-    @patch("internal.integration.views.FEATURE_FLAGS.is_ocm_v2_enabled_global", return_value=True)
-    def test_tenants_modified_pagination_unchanged(self, mock_flag):
-        """Test that pagination and response schema are correct with V2 flag."""
+    def test_tenants_modified_pagination_unchanged(self):
+        """Test that modified_only preserves pagination and tenant fields."""
         response = self.client.get(
             "/_private/api/v1/integrations/tenant/?modified_only=true&limit=1&offset=0",
             **self.request.META,
@@ -593,24 +523,8 @@ class IntegrationViewsTests(IdentityRequest):
         self.assertIsInstance(tenant_data["id"], int)
         self.assertIsInstance(tenant_data["org_id"], int)
 
-    @patch("internal.integration.views.FEATURE_FLAGS.is_ocm_v2_enabled_global", return_value=False)
-    def test_tenants_modified_platform_only_excluded_v1(self, mock_flag):
-        """Test that tenants with only system/platform roles are excluded in V1 mode."""
-        platform_tenant = Tenant.objects.create(tenant_name="Platform Only", org_id=8888)
-        Role.objects.create(system=True, name="platformRole", tenant=platform_tenant)
-
-        response = self.client.get(
-            "/_private/api/v1/integrations/tenant/?modified_only=true",
-            **self.request.META,
-            follow=True,
-        )
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        returned_org_ids = [t["org_id"] for t in response.data.get("data")]
-        self.assertNotIn(int(platform_tenant.org_id), returned_org_ids)
-
-    @patch("internal.integration.views.FEATURE_FLAGS.is_ocm_v2_enabled_global", return_value=True)
-    def test_tenants_modified_platform_v2_excluded(self, mock_flag):
-        """Test that tenants with only V2 platform default roles are excluded when flag is enabled."""
+    def test_tenants_modified_platform_v2_excluded(self):
+        """Exclude tenants with only V2 platform roles."""
         platform_tenant = Tenant.objects.create(tenant_name="Platform V2 Only", org_id=9999)
         RoleV2.objects.create(name="platformDefaultRole", type=RoleV2.Types.PLATFORM, tenant=platform_tenant)
 
