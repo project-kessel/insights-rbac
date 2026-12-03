@@ -1,0 +1,29 @@
+---
+agent: agents/weekly-doc-updates.md
+description: Update maintained documentation from changes merged in the last seven days
+role: coder
+slug: fullsend-weekly-doc-updates
+image: ghcr.io/fullsend-ai/fullsend-code@sha256:3055d4f52136a7c89fb8aa1976b468a5f9dd929c6be55fd6cd958e222c6e18ca
+policy: policies/base.yaml
+providers:
+  - vertex-ai
+  - github-ro
+host_files:
+  - src: ${GOOGLE_APPLICATION_CREDENTIALS}
+    dest: /tmp/.gcp-credentials.json
+    optional: true
+  - src: ${GCP_OIDC_TOKEN_FILE}
+    dest: /sandbox/workspace/.gcp-oidc-token
+    optional: true
+model: google-vertex/gemini-3.8-flash
+effort: high
+agent_input: agent-input/weekly-doc-updates
+input_source: external
+readonly_repo: false
+env:
+  sandbox:
+    ANTHROPIC_VERTEX_PROJECT_ID: ${ANTHROPIC_VERTEX_PROJECT_ID}
+    CLAUDE_CODE_USE_VERTEX: "1"
+    CLOUD_ML_REGION: ${CLOUD_ML_REGION}
+    FULLSEND_FORGE: github
+timeout_minutes: 20
