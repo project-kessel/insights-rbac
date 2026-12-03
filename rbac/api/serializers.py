@@ -60,10 +60,8 @@ def extract_header(request, header):
     rh_auth_header = request.META[header]
     try:
         decoded_rh_auth = b64decode(rh_auth_header)
-    except binascii.Error as err:
-        logger.warning("Could not decode header: %s.", err)
-        logger.warning(rh_auth_header)
-        logger.warning("Trying adding padding to header for decode ...")
+    except binascii.Error:
+        logger.warning("Could not decode identity header; retrying with Base64 padding.")
         rh_auth_header = add_padding(rh_auth_header)
         decoded_rh_auth = b64decode(rh_auth_header)
     json_rh_auth = json_loads(decoded_rh_auth)
