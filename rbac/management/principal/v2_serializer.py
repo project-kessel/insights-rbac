@@ -35,7 +35,15 @@ class PrincipalV2OutputSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Principal
-        fields = ("uuid", "username", "type", "user_id", "service_account_id", "group_count")
+        fields = (
+            "uuid",
+            "username",
+            "type",
+            "user_id",
+            "service_account_id",
+            "service_account_type",
+            "group_count",
+        )
 
     def get_group_count(self, obj):
         """Return group count from the queryset annotation."""
@@ -57,6 +65,18 @@ class PrincipalV2ListInputSerializer(serializers.Serializer):
         allow_blank=True,
         help_text="Filter by principal type: 'user' or 'service-account'.",
     )
+    # Deliberately a separate axis rather than another "type" value. Adding "service_access_token" to
+    # VALID_TYPES would make type=service-account stop returning service access tokens, which is the
+    # breaking change the response mapping was designed to avoid.
+    service_account_type = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        help_text=(
+            "Filter service accounts by their sub-kind, e.g. 'service_access_token'. Omit to return "
+            "both kinds. Principals whose sub-kind has not been learned from the identity service are "
+            "only returned when this filter is omitted."
+        ),
+    )
     username = serializers.CharField(
         required=False,
         allow_blank=True,
@@ -74,6 +94,7 @@ class PrincipalV2ListInputSerializer(serializers.Serializer):
 
     validate_username = staticmethod(normalize_blank_or_none)
     validate_order_by = staticmethod(normalize_blank_or_none)
+    validate_service_account_type = staticmethod(normalize_blank_or_none)
 
     def validate(self, data):
         """Cross-field validation."""

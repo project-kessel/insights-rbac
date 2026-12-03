@@ -260,6 +260,7 @@ class PrincipalV2ViewTests(IdentityRequest):
         self.assertIn("type", principal)
         self.assertIn("user_id", principal)
         self.assertIn("service_account_id", principal)
+        self.assertIn("service_account_type", principal)
         self.assertIn("group_count", principal)
         self.assertIsInstance(principal["group_count"], int)
         self.assertGreaterEqual(principal["group_count"], 0)
@@ -367,17 +368,11 @@ class PrincipalV2ServiceAccessTokenTests(IdentityRequest):
 
         return response.data["data"][0]
 
-    def test_service_access_token_and_service_account_are_indistinguishable_in_v2(self):
-        """V2 renders a service access token identically to a regular service account.
+    def test_service_access_token_is_distinguishable_from_service_account(self):
+        """V2 reports the sub-kind that tells a service access token from a regular service account.
 
-        The mode IT reports is not persisted on Principal, so V2 has nothing to tell the two apart with. That
-        is deliberate: service access tokens are assigned to groups and bound at the group level exactly like
-        regular service accounts, so no V2 surface needs to distinguish them.
-
-        This is the documented v1/v2 asymmetry, and it cannot fail while nothing in rbac/ branches on the mode.
-        It is kept as the tripwire for that changing: persisting the mode on Principal has to come with a
-        deliberate decision about what V2 exposes, and this is what forces that decision to be made rather
-        than drifted into.
+        "type" stays "service-account" for both, so the sub-kind is the only discriminator -- which is
+        what the console reads to render its Token label.
         """
         service_account_client_id = self._create_service_account_principal()
         token_client_id = self._create_service_account_principal(service_access_token=True)
@@ -390,9 +385,61 @@ class PrincipalV2ServiceAccessTokenTests(IdentityRequest):
             token["type"],
             '"type" must stay "service-account" for a service access token on every surface',
         )
-        self.assertEqual(sorted(service_account.keys()), sorted(token.keys()))
-        self.assertNotIn("service_account_type", token)
-        self.assertNotIn("time_expires", token)
+        self.assertEqual(MOCK_SERVICE_ACCOUNT_TYPE_SERVICE_ACCESS_TOKEN, token["service_account_type"])
+        self.assertIsNone(service_account["service_account_type"])
+
+    def test_filter_by_service_account_type(self):
+        """The sub-kind filter narrows to one kind without disturbing the type filter."""
+        service_account_client_id = self._create_service_account_principal()
+        token_client_id = self._create_service_account_principal(service_access_token=True)
+
+        response = APIClient().get(
+            f"{V2_URL}?service_account_type={MOCK_SERVICE_ACCOUNT_TYPE_SERVICE_ACCESS_TOKEN}", **self.headers
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        returned = [entry["service_account_id"] for entry in response.data["data"]]
+        self.assertEqual(returned, [token_client_id])
+        self.assertNotIn(service_account_client_id, returned)
+        self.assertEqual(response.data["meta"]["count"], 1)
+
+    def test_type_filter_still_returns_both_kinds(self):
+        """type=service-account must keep returning both kinds; the sub-kind lives on its own axis.
+
+        Adding the sub-kind as another "type" value would have made this filter silently stop returning
+        service access tokens -- the breaking change the response mapping was designed to avoid.
+        """
+        service_account_client_id = self._create_service_account_principal()
+        token_client_id = self._create_service_account_principal(service_access_token=True)
+
+        response = APIClient().get(f"{V2_URL}?type=service-account", **self.headers)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        returned = [entry["service_account_id"] for entry in response.data["data"]]
+        self.assertIn(service_account_client_id, returned)
+        self.assertIn(token_client_id, returned)
+
+    def test_unknown_sub_kind_principals_returned_only_when_filter_omitted(self):
+        """A principal whose sub-kind was never learned is returned unfiltered, but not by the filter.
+
+        NULL is not a claim that the principal is an ordinary service account -- it means IT has not been
+        asked yet -- so it must not be folded into either kind when a specific one is requested.
+        """
+        unknown = Principal.objects.create(
+            username="service-account-unknown-mode",
+            type=Principal.Types.SERVICE_ACCOUNT,
+            service_account_id="unknown-mode",
+            service_account_type=None,
+            tenant=self.tenant,
+        )
+
+        unfiltered = APIClient().get(f"{V2_URL}?type=service-account", **self.headers)
+        self.assertIn(unknown.service_account_id, [entry["service_account_id"] for entry in unfiltered.data["data"]])
+
+        filtered = APIClient().get(
+            f"{V2_URL}?service_account_type={MOCK_SERVICE_ACCOUNT_TYPE_SERVICE_ACCESS_TOKEN}", **self.headers
+        )
+        self.assertNotIn(unknown.service_account_id, [entry["service_account_id"] for entry in filtered.data["data"]])
 
 
 @override_settings(V2_APIS_ENABLED=True)

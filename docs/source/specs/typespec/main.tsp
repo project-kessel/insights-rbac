@@ -1761,6 +1761,7 @@ enum RoleDiscriminator {
     type: PrincipalType.user,
     user_id: "12345",
     service_account_id: null,
+    service_account_type: null,
     group_count: 3
 })
 @example(#{
@@ -1769,6 +1770,7 @@ enum RoleDiscriminator {
     type: PrincipalType.`service-account`,
     user_id: null,
     service_account_id: "abc123",
+    service_account_type: null,
     group_count: 1,
     display_name: "My Service Account",
     description: "Automation service account",
@@ -1786,6 +1788,13 @@ model Principal {
     user_id: string | null;
     @doc("Service account client ID. Null for users.")
     service_account_id: string | null;
+    @doc("""
+        Sub-kind of a service account, as reported by the identity service: "service_access_token" for a
+        service access token. Null for users, for ordinary service accounts, and for service accounts whose
+        sub-kind has not been learned from the identity service yet -- treat null as an ordinary service
+        account. `type` stays "service-account" for both kinds, so this is the only discriminator.
+        """)
+    service_account_type: string | null;
     @doc("Number of groups the principal belongs to")
     group_count: int32;
     @doc("Display name of the service account. Only present for service-account principals.")
@@ -1961,6 +1970,7 @@ namespace Principals {
                     type: PrincipalType.user,
                     user_id: "12345",
                     service_account_id: null,
+                    service_account_type: null,
                     group_count: 3
                 },
                 #{
@@ -1969,6 +1979,7 @@ namespace Principals {
                     type: PrincipalType.`service-account`,
                     user_id: null,
                     service_account_id: "abc123",
+                    service_account_type: "service_access_token",
                     group_count: 1
                 }
             ]
@@ -1984,6 +1995,14 @@ namespace Principals {
 
         @doc("Filter by principal type: user or service-account.")
         @query type?: PrincipalType;
+
+        @doc("""
+            Filter service accounts by their sub-kind, e.g. "service_access_token". Independent of `type`,
+            which stays "service-account" for both kinds, so `type=service-account` keeps returning both.
+            Omit to return both kinds; service accounts whose sub-kind has not been learned from the
+            identity service yet are only returned when this filter is omitted.
+            """)
+        @query service_account_type?: string;
 
         @doc("Sort by specified field, prefix with '-' for descending order. Allowed fields: username.")
         @query order_by?: OrderBy;
@@ -2004,6 +2023,7 @@ namespace Principals {
             type: PrincipalType.user,
             user_id: "12345",
             service_account_id: null,
+            service_account_type: null,
             group_count: 3
         }
     })
@@ -2290,6 +2310,15 @@ namespace Groups {
         @query service_account_name?: string;
         @doc("Filter service accounts by description (substring match). Only used when principal_type is 'service-account' or 'all'.")
         @query service_account_description?: string;
+        @doc("""
+            Filter service accounts by their sub-kind, e.g. "service_access_token". Independent of
+            principal_type, which stays "service-account" for both kinds. Applied before pagination, so
+            counts and page boundaries reflect the filter. Omit to return both kinds; service accounts
+            whose sub-kind has not been learned from the identity service yet are only returned when this
+            filter is omitted. Only used when principal_type is "service-account" or "all"; under the
+            principal_type default of "user" it has no effect.
+            """)
+        @query service_account_type?: string;
         @doc("Check membership of specific service account client IDs (comma-separated). Incompatible with other filter parameters. Returns only the matching service accounts that are members of this group.")
         @query service_account_client_ids?: string;
         @query limit?: Limit = DefaultLimit;
