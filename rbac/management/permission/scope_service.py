@@ -479,6 +479,12 @@ class PermissionScopeCache:
         return frozenset().union(*(self.ids_by_scope.get(s, frozenset()) for s in scopes))
 
     @property
+    def only_all_scoped_ids(self) -> frozenset[int]:
+        """Return permission IDs whose only scope is ALL."""
+        # TODO this doesn't yet handle the notion of multiple scopes well
+        return self.ids_for_scopes({Scope.ALL})
+
+    @property
     def explicit_default_ids(self) -> frozenset[int]:
         """Return Permission IDs that are explicitly configured as DEFAULT scope.
 

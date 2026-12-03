@@ -37,9 +37,8 @@ from management.inventory_replicator.noop_replicator import NoopReplicator
 from management.inventory_replicator.outbox_replicator import OutboxReplicator
 from management.inventory_replicator.types import RelationTuple
 from management.permission.exceptions import InvalidPermissionDataError
-from management.permission.model import PermissionValue
+from management.permission.model import Permission, PermissionValue
 from management.permission.scope_service import (
-    CONCRETE_SCOPES,
     SCOPE_DISPLAY_NAME,
     Scope,
     default_implicit_resource_service,
@@ -356,23 +355,29 @@ class RoleV2Service:
             else:
                 matching_scopes = {Scope.DEFAULT}
 
-        higher_non_matching = {s for s in (CONCRETE_SCOPES - matching_scopes) if s > max(matching_scopes)}
+        # Find roles that contain only (but at least one) ALL-scoped permission.
+        all_scope_only_roles = (
+            queryset.filter(permissions__id__in=permission_scope_cache.only_all_scoped_ids)
+            .exclude(permissions__in=Permission.objects.exclude(id__in=permission_scope_cache.only_all_scoped_ids))
+            .values_list("pk", flat=True)
+        )
 
-        if Scope.DEFAULT not in matching_scopes:
-            matching_ids = permission_scope_cache.ids_for_scopes(matching_scopes)
-            concrete_ids = permission_scope_cache.ids_for_scopes(set(CONCRETE_SCOPES))
-            all_scope_ids = permission_scope_cache.ids_for_scopes({Scope.ALL})
-            all_scope_only_roles = (
-                queryset.filter(permissions__id__in=all_scope_ids)
-                .exclude(permissions__id__in=concrete_ids)
-                .values_list("pk", flat=True)
-            )
-            queryset = queryset.filter(Q(permissions__id__in=matching_ids) | Q(pk__in=all_scope_only_roles)).distinct()
+        matching_ids = permission_scope_cache.ids_for_scopes(matching_scopes - {Scope.ALL})
+        matching_scope_filter = Q(permissions__id__in=matching_ids)
+        excluded_scope_filter = None
 
-        if higher_non_matching:
-            higher_ids = permission_scope_cache.ids_for_scopes(higher_non_matching)
-            if higher_ids:
-                queryset = queryset.exclude(permissions__id__in=higher_ids)
+        if Scope.DEFAULT in matching_scopes:
+            # Allow roles without permissions to be found for default workspace scope.
+            matching_scope_filter |= Q(pk__in=queryset.exclude(permissions__isnull=False))
+
+        if (Scope.DEFAULT in matching_scopes) and (Scope.ROOT not in matching_scopes):
+            root_ids = permission_scope_cache.ids_for_scopes({Scope.ROOT})
+            excluded_scope_filter = Q(permissions__id__in=root_ids)
+
+        queryset = queryset.filter(matching_scope_filter | Q(pk__in=all_scope_only_roles))
+
+        if excluded_scope_filter is not None:
+            queryset = queryset.exclude(excluded_scope_filter)
 
         if is_standard_workspace:
             explicit_default_ids = permission_scope_cache.explicit_default_ids
@@ -384,6 +389,8 @@ class RoleV2Service:
             resource_type, resource_id, self.tenant
         ):
             queryset = queryset.exclude(OCM_V2_ROLE_Q)
+
+        queryset = queryset.distinct()
 
         return queryset
 

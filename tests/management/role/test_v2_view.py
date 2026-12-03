@@ -31,7 +31,7 @@ from management.audit_log.model import AuditLog
 from management.inventory_replicator.noop_replicator import NoopReplicator
 from management.inventory_replicator.outbox_replicator import OutboxReplicator
 from management.models import Permission, Workspace
-from management.permission.scope_service import ImplicitResourceService, PermissionScopeCache
+from management.permission.scope_service import ImplicitResourceService, PermissionScopeCache, permission_scope_cache
 from management.problem_details import ProblemType
 from management.role.definer import seed_roles
 from management.role.v2_model import CustomRoleV2, PlatformRoleV2, RoleV2, SeededRoleV2
@@ -504,6 +504,12 @@ class RoleV2ViewSetTests(IdentityRequest):
         # Create a role for list tests
         self.role = RoleV2.objects.create(name="test_role", description="Test description", tenant=self.tenant)
         self.role.permissions.add(self.permission1)
+
+        permission_scope_cache.invalidate()
+
+    def tearDown(self):
+        permission_scope_cache.invalidate()
+        super().tearDown()
 
     def _assert_audit_log(self, action: str, description: str):
         audit_logs = self.client.get("/api/rbac/v1/auditlogs/").data["data"]
@@ -996,8 +1002,8 @@ class RoleV2ViewSetTests(IdentityRequest):
         self.assertNotIn("tenant_role", names)
 
     @patch(CACHE_PATCH_TARGET, _scope_cache(tenant_perms="tenant_app:*:*"))
-    def test_list_roles_filter_excludes_mixed_scope_from_workspace(self):
-        """A role with both default and tenant permissions should not appear for resource_type=workspace."""
+    def test_list_roles_filter_includes_mixed_scope_for_workspace(self):
+        """A role with both default and tenant permissions should be included for resource_type=workspace."""
         tenant_perm = Permission.objects.create(permission="tenant_app:res:read", tenant=self.tenant)
         mixed_role = RoleV2.objects.create(name="mixed_role", description="Mixed", tenant=self.tenant)
         mixed_role.permissions.add(self.permission1, tenant_perm)
@@ -1006,7 +1012,7 @@ class RoleV2ViewSetTests(IdentityRequest):
         response = self.client.get(url, **self.headers)
 
         names = {r["name"] for r in response.data["data"]}
-        self.assertNotIn("mixed_role", names)
+        self.assertIn("mixed_role", names)
 
     @patch(CACHE_PATCH_TARGET, _scope_cache(tenant_perms="tenant_app:*:*", root_perms="root_app:*:*"))
     def test_list_roles_resource_type_workspace_root_resource_id_only_root_scoped(self):
