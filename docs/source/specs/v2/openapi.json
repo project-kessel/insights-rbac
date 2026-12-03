@@ -919,6 +919,16 @@
             "explode": false
           },
           {
+            "name": "service_account_type",
+            "in": "query",
+            "required": false,
+            "description": "Filter service accounts by their sub-kind, e.g. \"service_access_token\". Independent of\nprincipal_type, which stays \"service-account\" for both kinds. Applied before pagination, so\ncounts and page boundaries reflect the filter. Omit to return both kinds; service accounts\nwhose sub-kind has not been learned from the identity service yet are only returned when this\nfilter is omitted. Only used when principal_type is \"service-account\" or \"all\"; under the\nprincipal_type default of \"user\" it has no effect.",
+            "schema": {
+              "type": "string"
+            },
+            "explode": false
+          },
+          {
             "name": "service_account_client_ids",
             "in": "query",
             "required": false,
@@ -1792,6 +1802,16 @@
             "explode": false
           },
           {
+            "name": "service_account_type",
+            "in": "query",
+            "required": false,
+            "description": "Filter service accounts by their sub-kind, e.g. \"service_access_token\". Independent of `type`,\nwhich stays \"service-account\" for both kinds, so `type=service-account` keeps returning both.\nOmit to return both kinds; service accounts whose sub-kind has not been learned from the\nidentity service yet are only returned when this filter is omitted.",
+            "schema": {
+              "type": "string"
+            },
+            "explode": false
+          },
+          {
             "name": "order_by",
             "in": "query",
             "required": false,
@@ -1829,6 +1849,7 @@
                       "type": "user",
                       "user_id": "12345",
                       "service_account_id": null,
+                      "service_account_type": null,
                       "group_count": 3
                     },
                     {
@@ -1837,6 +1858,7 @@
                       "type": "service-account",
                       "user_id": null,
                       "service_account_id": "abc123",
+                      "service_account_type": "service_access_token",
                       "group_count": 1
                     }
                   ]
@@ -1919,6 +1941,7 @@
                   "type": "user",
                   "user_id": "12345",
                   "service_account_id": null,
+                  "service_account_type": null,
                   "group_count": 3
                 }
               }
@@ -5198,6 +5221,7 @@
           "type",
           "user_id",
           "service_account_id",
+          "service_account_type",
           "group_count"
         ],
         "properties": {
@@ -5231,6 +5255,11 @@
             "nullable": true,
             "description": "Service account client ID. Null for users."
           },
+          "service_account_type": {
+            "type": "string",
+            "nullable": true,
+            "description": "Sub-kind of a service account, as reported by the identity service: \"service_access_token\" for a\nservice access token. Null for users, for ordinary service accounts, and for service accounts whose\nsub-kind has not been learned from the identity service yet -- treat null as an ordinary service\naccount. `type` stays \"service-account\" for both kinds, so this is the only discriminator."
+          },
           "group_count": {
             "type": "integer",
             "format": "int32",
@@ -5261,6 +5290,7 @@
           "type": "service-account",
           "user_id": null,
           "service_account_id": "abc123",
+          "service_account_type": null,
           "group_count": 1,
           "display_name": "My Service Account",
           "description": "Automation service account",

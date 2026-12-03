@@ -10,6 +10,7 @@ All public API requests are authenticated via a base64-encoded `x-rh-identity` h
 
 Rules:
 - Never trust raw user input for identity. Always read from the decoded header via `extract_header()` (`rbac/api/serializers.py`).
+- If Base64 decoding fails, log one static warning before retrying with padding. Never log the encoded or decoded identity header or decoder exception details; use the existing request-ID logging context for correlation.
 - `org_id` is mandatory. Middleware returns 400 if absent.
 - Service accounts must provide a non-blank `client_id`. Middleware returns 400 otherwise.
 - Cross-account requests require both `user.internal == True` and an `@redhat.com` email. Middleware returns 401 if either check fails.

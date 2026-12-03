@@ -446,7 +446,12 @@ start_rbac_worktree() {
     "${pr_worktree}/scripts/local_stack/ensure-hbi-kafka-topics.sh"
   cp "${SCRIPT_DIR}/extract_rbac_role_definitions.py" \
     "${pr_worktree}/scripts/local_stack/extract_rbac_role_definitions.py"
-  cp "${SCRIPT_DIR}/hbi.integration.yml" "${pr_worktree}/scripts/local_stack/hbi.integration.yml"
+  # Keep the HBI overlay from the freshly fetched PR worktree when it exists.
+  # Copying from the invoking checkout can replace newer settings with a stale
+  # local version (for example, dropping PROMETHEUS_MULTIPROC_DIR).
+  if [[ ! -f "${pr_worktree}/scripts/local_stack/hbi.integration.yml" ]]; then
+    cp "${SCRIPT_DIR}/hbi.integration.yml" "${pr_worktree}/scripts/local_stack/hbi.integration.yml"
+  fi
   cp "${SCRIPT_DIR}/hbi.slot.override.yml" "${pr_worktree}/scripts/local_stack/hbi.slot.override.yml"
   cp "${SCRIPT_DIR}/prepare-slot-compose.py" "${pr_worktree}/scripts/local_stack/prepare-slot-compose.py"
   cp "${SCRIPT_DIR}/slot-port-defaults.sh" "${pr_worktree}/scripts/local_stack/slot-port-defaults.sh"

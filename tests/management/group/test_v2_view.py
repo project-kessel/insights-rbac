@@ -2164,13 +2164,12 @@ class GroupV2AddPrincipalsViewTest(GroupV2ViewTestBase):
         principal = Principal.objects.get(tenant=self.tenant, service_account_id="sat-existing")
         self.assertEqual(principal.user_id, user_id)
 
-    def test_add_service_access_token_is_listed_as_a_service_account(self):
-        """A service access token added through V2 comes back from the V2 member list as a service account.
+    def test_add_service_access_token_is_distinguishable_in_the_member_list(self):
+        """A service access token added through V2 is distinguishable from a service account when listed.
 
-        The add-then-list round trip the picker performs. V2 reads the database, which carries no mode
-        column, so a service access token is indistinguishable from a regular service account here by
-        design. Persisting the mode has to come with a deliberate decision about what V2 exposes, and
-        this is what forces that decision rather than letting it drift.
+        The add-then-list round trip the picker performs, and the reason the mode is persisted at all:
+        the console renders its Token label from this response. "type" stays "service-account" for both
+        kinds, so the console must read service_account_type to tell them apart.
         """
         self._register_service_access_token("sat-new")
         self.assertEqual(
@@ -2184,10 +2183,96 @@ class GroupV2AddPrincipalsViewTest(GroupV2ViewTestBase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         listed = {entry["service_account_id"]: entry for entry in response.json()["data"]}
         self.assertCountEqual(listed, ["sat-new", "xyz"])
-        self.assertEqual("service-account", listed["sat-new"]["type"])
-        self.assertEqual(sorted(listed["sat-new"]), sorted(listed["xyz"]))
-        self.assertNotIn("service_account_type", listed["sat-new"])
-        self.assertNotIn("time_expires", listed["sat-new"])
+        self.assertEqual("service-account", listed["sat-new"]["type"], 'both kinds keep type="service-account"')
+        self.assertEqual("service-account", listed["xyz"]["type"])
+        self.assertEqual(MOCK_SERVICE_ACCOUNT_TYPE_SERVICE_ACCESS_TOKEN, listed["sat-new"]["service_account_type"])
+        self.assertIsNone(
+            listed["xyz"]["service_account_type"],
+            "an ordinary service account reports a null sub-kind rather than omitting the field, because"
+            " V2 renders model fields and cannot distinguish 'IT said nothing' from 'not learned yet'",
+        )
+
+    def test_list_member_principals_filtered_by_service_account_type(self):
+        """The member list can be narrowed to one sub-kind, server-side so counts and paging stay right."""
+        self._register_service_access_token("sat-new")
+        self.assertEqual(
+            status.HTTP_200_OK, self._add(self.group_b.uuid, {"service_accounts": ["sat-new", "xyz"]}).status_code
+        )
+
+        response = self.client.get(
+            self._principals_url(self.group_b.uuid),
+            {
+                "principal_type": "service-account",
+                "service_account_type": MOCK_SERVICE_ACCOUNT_TYPE_SERVICE_ACCESS_TOKEN,
+            },
+            **self.headers,
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        body = response.json()
+        self.assertEqual([entry["service_account_id"] for entry in body["data"]], ["sat-new"])
+        self.assertEqual(body["meta"]["count"], 1, "the count must reflect the filter, not the unfiltered membership")
+
+    def test_list_member_principals_without_filter_returns_both_kinds(self):
+        """Omitting the sub-kind filter keeps returning both kinds, including unknown ones."""
+        self._register_service_access_token("sat-new")
+        self.assertEqual(
+            status.HTTP_200_OK, self._add(self.group_b.uuid, {"service_accounts": ["sat-new", "xyz"]}).status_code
+        )
+
+        response = self.client.get(
+            self._principals_url(self.group_b.uuid), {"principal_type": "service-account"}, **self.headers
+        )
+
+        self.assertCountEqual([entry["service_account_id"] for entry in response.json()["data"]], ["sat-new", "xyz"])
+
+    def test_list_member_principals_blank_service_account_type_returns_both_kinds(self):
+        """A blank or whitespace sub-kind filter is treated as omitted, like every other filter parameter.
+
+        Without the normalizer, whitespace would survive as a truthy value and filter every row out.
+        """
+        self._register_service_access_token("sat-new")
+        self.assertEqual(
+            status.HTTP_200_OK, self._add(self.group_b.uuid, {"service_accounts": ["sat-new", "xyz"]}).status_code
+        )
+
+        for blank_value in ("", " "):
+            with self.subTest(filter_value=blank_value):
+                response = self.client.get(
+                    self._principals_url(self.group_b.uuid),
+                    {"principal_type": "service-account", "service_account_type": blank_value},
+                    **self.headers,
+                )
+
+                self.assertEqual(response.status_code, status.HTTP_200_OK)
+                self.assertCountEqual(
+                    [entry["service_account_id"] for entry in response.json()["data"]], ["sat-new", "xyz"]
+                )
+
+    def test_list_member_principals_service_account_type_noop_under_user_default(self):
+        """The sub-kind filter has no effect under the principal_type default of 'user'.
+
+        ANDing a sub-kind onto the user default would silently return nothing, so the filter is skipped
+        for that case, matching service_account_name/description and the TypeSpec contract.
+        """
+        self._register_service_access_token("sat-new")
+        self.assertEqual(
+            status.HTTP_200_OK, self._add(self.group_b.uuid, {"service_accounts": ["sat-new"]}).status_code
+        )
+        self.assertEqual(status.HTTP_200_OK, self._add(self.group_b.uuid, {"usernames": ["user_1"]}).status_code)
+
+        response = self.client.get(
+            self._principals_url(self.group_b.uuid),
+            {"service_account_type": MOCK_SERVICE_ACCOUNT_TYPE_SERVICE_ACCESS_TOKEN},
+            **self.headers,
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            [entry["username"] for entry in response.json()["data"]],
+            ["user_1"],
+            "under the user default the sub-kind filter must be a documented no-op, not an empty AND",
+        )
 
     def test_add_service_account_populates_missing_user_id(self):
         """An existing service account Principal without a user ID gets it from IT; nothing else changes."""
