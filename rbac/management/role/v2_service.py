@@ -132,19 +132,27 @@ class RoleV2Service:
                     + ", ".join(bad_apps)
                 )
 
-        perms_by_scope: dict[Scope, list[str]] = {}
+        scope_sets: dict[str, set[Scope]] = {}
+
         for p in permissions:
-            scope = default_implicit_resource_service.scope_for_permission(p.permission)
-            perms_by_scope.setdefault(scope, []).append(p.permission)
-        concrete_scopes = {s: p for s, p in perms_by_scope.items() if s != Scope.ALL}
-        if len(concrete_scopes) > 1:
-            details = "; ".join(
-                f"{SCOPE_DISPLAY_NAME[scope]}: {', '.join(sorted(perms))}"
-                for scope, perms in sorted(concrete_scopes.items())
-            )
-            raise InvalidRolePermissionsError(
-                f"All permissions in a role must belong to the same scope. Found: {details}"
-            )
+            scopes = default_implicit_resource_service.all_scopes_for_permission(p.permission)
+
+            if scopes != {Scope.ALL}:
+                scopes.discard(Scope.ALL)
+                scope_sets[p.permission] = scopes
+
+        if len(scope_sets) > 0:
+            common_scopes = set(Scope).intersection(*scope_sets.values())
+
+            if not common_scopes:
+                details = "; ".join(
+                    f"{perm}: {[SCOPE_DISPLAY_NAME[scope] for scope in scope_sets[perm]]}"
+                    for perm in sorted(scope_sets.keys())
+                )
+
+                raise InvalidRolePermissionsError(
+                    f"All permissions in a role must share at least one scope. Found: {details}"
+                )
 
         return permissions
 

@@ -254,9 +254,64 @@ class RoleV2ServiceTests(IdentityRequest):
                     tenant=self.tenant,
                 )
             msg = str(ctx.exception)
-            self.assertIn("same scope", msg)
+            self.assertIn("share at least one scope", msg)
             self.assertIn("tenant_app:res:read", msg)
             self.assertIn("root_app:res:read", msg)
+
+    def test_create_role_with_overlapping_wildcards(self):
+        scope_service = ImplicitResourceService(
+            tenant_scope_permissions=["tenant_app:*:*", "tr_app:*:*"],
+            root_scope_permissions=["root_app:*:*", "rd_app:*:*", "tr_app:root:*"],
+            default_scope_permissions=["rd_app:default:*"],
+        )
+
+        Permission.objects.create(permission="tenant_app:res:read", tenant=self.tenant)
+        Permission.objects.create(permission="root_app:res:read", tenant=self.tenant)
+        Permission.objects.create(permission="default_app:res:read", tenant=self.tenant)
+        Permission.objects.create(permission="rd_app:*:*", tenant=self.tenant)
+        Permission.objects.create(permission="rd_app:res:read", tenant=self.tenant)
+        Permission.objects.create(permission="rd_app:default:read", tenant=self.tenant)
+        Permission.objects.create(permission="tr_app:*:*", tenant=self.tenant)
+        Permission.objects.create(permission="tr_app:root:read", tenant=self.tenant)
+        Permission.objects.create(permission="tr_app:res:read", tenant=self.tenant)
+
+        tenant_data = {"application": "tenant_app", "resource_type": "res", "operation": "read"}
+        root_data = {"application": "root_app", "resource_type": "res", "operation": "read"}
+        default_data = {"application": "default_app", "resource_type": "res", "operation": "read"}
+        tr_tenant_data = {"application": "tr_app", "resource_type": "res", "operation": "read"}
+        tr_root_data = {"application": "tr_app", "resource_type": "root", "operation": "read"}
+        tr_wildcard_data = {"application": "tr_app", "resource_type": "*", "operation": "*"}
+        rd_root_data = {"application": "rd_app", "resource_type": "res", "operation": "read"}
+        rd_default_data = {"application": "rd_app", "resource_type": "default", "operation": "read"}
+        rd_wildcard_data = {"application": "rd_app", "resource_type": "*", "operation": "*"}
+
+        with patch("management.role.v2_service.default_implicit_resource_service", scope_service):
+            for permissions in [
+                [tenant_data, tr_tenant_data],
+                [tenant_data, tr_tenant_data, tr_wildcard_data],
+                [tenant_data, tr_wildcard_data],
+                [root_data, rd_root_data],
+                [root_data, rd_root_data, rd_wildcard_data],
+                [root_data, rd_wildcard_data],
+                [root_data, tr_root_data],
+                [root_data, tr_wildcard_data],
+                [default_data, rd_default_data],
+                [default_data, rd_default_data, rd_wildcard_data],
+                [default_data, rd_wildcard_data],
+                [rd_default_data, rd_wildcard_data],
+                [rd_root_data, rd_wildcard_data],
+                [tr_wildcard_data, rd_wildcard_data],
+            ]:
+                with self.subTest(permissions=permissions):
+                    try:
+                        self.service.create(
+                            name=str(uuid.uuid4()),
+                            description="Test role",
+                            permission_data=permissions,
+                            tenant=self.tenant,
+                        )
+                    except InvalidRolePermissionsError as e:
+                        self.fail(f"Unexpected exception: {str(e)}")
 
     def test_create_role_with_same_scope_permissions_succeeds(self):
         """Creating a role where all permissions share the same scope succeeds."""
@@ -362,7 +417,7 @@ class RoleV2ServiceTests(IdentityRequest):
                     ],
                     tenant=self.tenant,
                 )
-            self.assertIn("same scope", str(ctx.exception))
+            self.assertIn("share at least one scope", str(ctx.exception))
         self.assertFalse(CustomRoleV2.objects.filter(tenant=self.tenant, name="ALL Plus Two Concrete").exists())
 
     def test_create_role_generates_uuid(self):
