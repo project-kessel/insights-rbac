@@ -1,0 +1,383 @@
+name: Weekly documentation updates
+
+on:
+  schedule:
+    - cron: "0 9 * * 1"
+      timezone: "Europe/Prague"
+  workflow_dispatch: {}
+
+permissions: {}
+
+concurrency:
+  group: weekly-doc-updates
+  cancel-in-progress: false
+
+jobs:
+  generate:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    # A timed-out agent fails this job, so partial edits are never published.
+    # The 45-minute job limit leaves time for collection, startup, and validation.
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      id-token: write
+      packages: read
+      pull-requests: read
+    outputs:
+      has_docs_changes: ${{ steps.docs.outputs.changed }}
+      window_key: ${{ steps.collect.outputs.window_key }}
+      window_start: ${{ steps.collect.outputs.window_start }}
+      window_end: ${{ steps.collect.outputs.window_end }}
+      generation_sha: ${{ steps.collect.outputs.generation_sha }}
+      existing_pr: ${{ steps.existing.outputs.exists }}
+      remote_branch_exists: ${{ steps.branch.outputs.exists }}
+    env:
+      ANTHROPIC_VERTEX_PROJECT_ID: ${{ secrets.FULLSEND_GCP_PROJECT_ID }}
+      CLOUD_ML_REGION: ${{ vars.FULLSEND_GCP_REGION }}
+    steps:
+      - name: Check out the default branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Collect pull requests merged in the last seven days
+        id: collect
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          window_end="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+          window_start="$(date -u -d '7 days ago' '+%Y-%m-%dT%H:%M:%SZ')"
+          search_date="${window_start%%T*}"
+          candidates="$(gh pr list \
+            --repo "$GITHUB_REPOSITORY" \
+            --state merged \
+            --search "merged:>=$search_date" \
+            --limit 1000 \
+            --json number,title,mergedAt,url,files)"
+          candidate_count="$(jq 'length' <<<"$candidates")"
+          if (( candidate_count >= 1000 )); then
+            echo "The merged PR search reached its 1000-result cap; refusing to run with an incomplete change list." >&2
+            exit 1
+          fi
+          pull_requests="$(jq --arg start "$window_start" --arg end "$window_end" \
+            '[.[] | select(.mergedAt != null and .mergedAt >= $start and .mergedAt <= $end)
+              | {number, title, mergedAt, url, files: [.files[]?.path]}]' \
+            <<<"$candidates")"
+          count="$(jq 'length' <<<"$pull_requests")"
+          window_key="$(date -u -d "$window_start" '+%Y-%m-%d')"
+          generation_sha="$(git rev-parse HEAD)"
+          {
+            echo "window_start=$window_start"
+            echo "window_end=$window_end"
+            echo "window_key=$window_key"
+            echo "generation_sha=$generation_sha"
+          } >> "$GITHUB_OUTPUT"
+          if (( count == 0 )); then
+            echo "has_prs=false" >> "$GITHUB_OUTPUT"
+            echo "No pull requests were merged in the last seven days."
+            exit 0
+          fi
+          mkdir -p .fullsend/agent-input/weekly-doc-updates
+          jq -n \
+            --arg start "$window_start" \
+            --arg end "$window_end" \
+            --argjson pull_requests "$pull_requests" \
+            '{window_start_utc: $start, window_end_utc: $end, pull_requests: $pull_requests}' \
+            > .fullsend/agent-input/weekly-doc-updates/merged-prs.json
+          echo "has_prs=true" >> "$GITHUB_OUTPUT"
+          echo "Collected $count merged pull request(s)."
+
+      - name: Check whether a draft PR already exists for this window
+        id: existing
+        if: steps.collect.outputs.has_prs == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WINDOW_KEY: ${{ steps.collect.outputs.window_key }}
+        run: |
+          set -euo pipefail
+          branch="automation/weekly-doc-updates-$WINDOW_KEY"
+          existing="$(gh pr list \
+            --repo "$GITHUB_REPOSITORY" \
+            --state open \
+            --head "$branch" \
+            --json number \
+            --jq '.[0].number // empty')"
+          if [[ -n "$existing" ]]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "Draft documentation PR #$existing already exists for this seven-day window; skipping the agent."
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Check whether the documentation branch already exists
+        id: branch
+        if: steps.collect.outputs.has_prs == 'true' && steps.existing.outputs.exists != 'true'
+        env:
+          WINDOW_KEY: ${{ steps.collect.outputs.window_key }}
+        run: |
+          set -euo pipefail
+          branch="automation/weekly-doc-updates-$WINDOW_KEY"
+          if [[ -n "$(git ls-remote --heads origin "refs/heads/$branch")" ]]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "Remote branch $branch already exists; skipping generation so its changes are preserved."
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Run Fullsend documentation agent
+        if: steps.collect.outputs.has_prs == 'true' && steps.existing.outputs.exists != 'true' && steps.branch.outputs.exists != 'true'
+        uses: fullsend-ai/fullsend@d11de3ea0dde5aa652110b6716c19e000c426df7 # v0.57.1
+        with:
+          agent: weekly-doc-updates
+          version: v0.57.1
+          fullsend-dir: .fullsend
+          target-repo: .
+          github_token: ${{ github.token }}
+          mint-url: ${{ vars.FULLSEND_MINT_URL }}
+          gcp_wif_provider: ${{ secrets.FULLSEND_GCP_WIF_PROVIDER }}
+          gcp_project_id: ${{ secrets.FULLSEND_GCP_PROJECT_ID }}
+
+      - name: Remove temporary pull request input
+        if: always()
+        run: rm -f .fullsend/agent-input/weekly-doc-updates/merged-prs.json
+
+      - name: Check documentation-only changes
+        id: docs
+        if: steps.collect.outputs.has_prs == 'true' && steps.existing.outputs.exists != 'true' && steps.branch.outputs.exists != 'true'
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os
+          import subprocess
+          import sys
+
+          raw = subprocess.check_output(
+              ["git", "status", "--porcelain=v1", "-z", "--untracked-files=all"]
+          )
+          entries = [entry for entry in raw.decode().split("\0") if entry]
+          invalid = []
+          for entry in entries:
+              status = entry[:2]
+              path = entry[3:]
+              if (
+                  not (path.startswith("docs/") and path.endswith(".md"))
+                  or status == "??"
+                  or "A" in status
+                  or "D" in status
+                  or "R" in status
+                  or "C" in status
+              ):
+                  invalid.append(path)
+          if invalid:
+              print("Refusing to publish non-documentation changes:", file=sys.stderr)
+              for path in invalid:
+                  print(f"  {path}", file=sys.stderr)
+              sys.exit(1)
+          if subprocess.check_output(["git", "diff", "--summary", "--", "docs"]):
+              print("Refusing to publish documentation file-mode changes.", file=sys.stderr)
+              sys.exit(1)
+
+          changed = bool(entries)
+          if changed:
+              patch_path = os.path.join(os.environ["RUNNER_TEMP"], "weekly-doc-updates.patch")
+              with open(patch_path, "wb") as patch:
+                  subprocess.run(["git", "diff", "--binary", "--", "docs"], stdout=patch, check=True)
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              output.write(f"changed={'true' if changed else 'false'}\n")
+          print(f"Found {len(entries)} documentation change(s).")
+          PY
+
+      - name: Upload documentation patch
+        if: steps.docs.outputs.changed == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: weekly-doc-updates-patch
+          path: ${{ runner.temp }}/weekly-doc-updates.patch
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: generate
+    if: >-
+      needs.generate.outputs.has_docs_changes == 'true'
+      || (needs.generate.outputs.remote_branch_exists == 'true'
+          && needs.generate.outputs.existing_pr != 'true')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Check out the generation commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.generate.outputs.generation_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Download documentation patch
+        if: needs.generate.outputs.has_docs_changes == 'true'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: weekly-doc-updates-patch
+          path: ${{ runner.temp }}/weekly-doc-updates
+
+      - name: Apply and validate documentation patch
+        if: needs.generate.outputs.has_docs_changes == 'true'
+        run: |
+          set -euo pipefail
+          patch="$RUNNER_TEMP/weekly-doc-updates/weekly-doc-updates.patch"
+          git apply --check "$patch"
+          git apply "$patch"
+          git diff --check
+          python3 - <<'PY'
+          import subprocess
+          import sys
+
+          raw = subprocess.check_output(
+              ["git", "status", "--porcelain=v1", "-z", "--untracked-files=all"]
+          )
+          entries = [entry for entry in raw.decode().split("\0") if entry]
+          invalid = []
+          for entry in entries:
+              status = entry[:2]
+              path = entry[3:]
+              if (
+                  not (path.startswith("docs/") and path.endswith(".md"))
+                  or status == "??"
+                  or "A" in status
+                  or "D" in status
+                  or "R" in status
+                  or "C" in status
+              ):
+                  invalid.append(path)
+          if invalid:
+              print("Refusing to publish non-documentation changes:", file=sys.stderr)
+              for path in invalid:
+                  print(f"  {path}", file=sys.stderr)
+              sys.exit(1)
+          if subprocess.check_output(["git", "diff", "--summary", "--", "docs"]):
+              print("Refusing to publish documentation file-mode changes.", file=sys.stderr)
+              sys.exit(1)
+          PY
+
+      - name: Validate the existing documentation branch
+        id: reuse
+        if: needs.generate.outputs.remote_branch_exists == 'true' && needs.generate.outputs.existing_pr != 'true'
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          WINDOW_KEY: ${{ needs.generate.outputs.window_key }}
+        run: |
+          set -euo pipefail
+          branch="automation/weekly-doc-updates-$WINDOW_KEY"
+          git fetch --no-tags origin "refs/heads/$DEFAULT_BRANCH:refs/remotes/origin/$DEFAULT_BRANCH"
+          git fetch --no-tags origin "refs/heads/$branch:refs/remotes/origin/$branch"
+          comparison="origin/$DEFAULT_BRANCH...origin/$branch"
+          if git diff --quiet "$comparison"; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "Remote branch $branch has no changes against $DEFAULT_BRANCH; nothing to publish."
+            exit 0
+          fi
+          python3 - "$DEFAULT_BRANCH" "$branch" <<'PY'
+          import subprocess
+          import sys
+
+          base, branch = sys.argv[1:]
+          comparison = f"origin/{base}...origin/{branch}"
+          raw = subprocess.check_output(
+              ["git", "diff", "--name-status", "-z", comparison]
+          ).decode().split("\0")
+          invalid = []
+          index = 0
+          while index + 1 < len(raw) and raw[index]:
+              status, path = raw[index], raw[index + 1]
+              index += 2
+              if status != "M" or not (path.startswith("docs/") and path.endswith(".md")):
+                  invalid.append(path)
+          if invalid:
+              print("Refusing to open a PR from a remote branch with out-of-scope changes:", file=sys.stderr)
+              for path in invalid:
+                  print(f"  {path}", file=sys.stderr)
+              sys.exit(1)
+          if subprocess.check_output(["git", "diff", "--summary", comparison]):
+              print("Refusing to open a PR from a remote branch with file-mode changes.", file=sys.stderr)
+              sys.exit(1)
+          PY
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Ensure no remote branch appeared while generating
+        if: needs.generate.outputs.has_docs_changes == 'true'
+        env:
+          WINDOW_KEY: ${{ needs.generate.outputs.window_key }}
+        run: |
+          set -euo pipefail
+          branch="automation/weekly-doc-updates-$WINDOW_KEY"
+          if [[ -n "$(git ls-remote --heads origin "refs/heads/$branch")" ]]; then
+            echo "Remote branch $branch appeared while the agent was running; refusing to discard this run's patch. Rerun after reviewing the branch." >&2
+            exit 1
+          fi
+
+      - name: Publish generated documentation changes
+        if: needs.generate.outputs.has_docs_changes == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          WINDOW_START: ${{ needs.generate.outputs.window_start }}
+          WINDOW_END: ${{ needs.generate.outputs.window_end }}
+          WINDOW_KEY: ${{ needs.generate.outputs.window_key }}
+        run: |
+          set -euo pipefail
+          branch="automation/weekly-doc-updates-$WINDOW_KEY"
+          git fetch --no-tags origin "refs/heads/$DEFAULT_BRANCH:refs/remotes/origin/$DEFAULT_BRANCH"
+          git switch -c "$branch"
+          git add -- docs
+          if git diff --cached --quiet; then
+            echo "No documentation changes to publish."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "docs: update weekly documentation"
+          git rebase "origin/$DEFAULT_BRANCH"
+          auth_header="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          git -c http.extraheader="AUTHORIZATION: basic $auth_header" push --set-upstream origin "$branch"
+
+      - name: Open a draft documentation PR
+        if: needs.generate.outputs.has_docs_changes == 'true' || steps.reuse.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          WINDOW_START: ${{ needs.generate.outputs.window_start }}
+          WINDOW_END: ${{ needs.generate.outputs.window_end }}
+          WINDOW_KEY: ${{ needs.generate.outputs.window_key }}
+        run: |
+          set -euo pipefail
+          branch="automation/weekly-doc-updates-$WINDOW_KEY"
+          existing_pr="$(gh pr list \
+            --repo "$GITHUB_REPOSITORY" \
+            --state open \
+            --head "$branch" \
+            --json number \
+            --jq '.[0].number // empty')"
+          if [[ -n "$existing_pr" ]]; then
+            echo "Draft documentation PR #$existing_pr already exists for this seven-day window; leaving it unchanged."
+            exit 0
+          fi
+          body_file="$RUNNER_TEMP/weekly-doc-updates-pr.md"
+          cat > "$body_file" <<EOF
+          ## Summary
+
+          Documentation updates based on pull requests merged from $WINDOW_START through $WINDOW_END (UTC).
+
+          Please verify each generated change against the merged implementation before merging.
+          EOF
+          gh pr create \
+            --repo "$GITHUB_REPOSITORY" \
+            --base "$DEFAULT_BRANCH" \
+            --head "$branch" \
+            --draft \
+            --title "docs: weekly documentation updates ($WINDOW_KEY)" \
+            --body-file "$body_file"

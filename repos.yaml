@@ -63,6 +63,9 @@ github:
                     env:
                         runner:
                             GITHUB_SIGNED_COMMITS: "true"
+                - name: weekly-doc-updates
+                  source: harness/weekly-doc-updates.yaml
+                  model: google-vertex/gemini-3.8-flash
             allowed_remote_resources:
                 - https://raw.githubusercontent.com/fullsend-ai/fullsend/
                 - https://raw.githubusercontent.com/fullsend-ai/agents/
