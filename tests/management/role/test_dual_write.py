@@ -2872,7 +2872,9 @@ class DualWriteCustomRolesTestCase(DualWriteTestCase):
         )
 
 
-@override_settings(ROOT_SCOPE_PERMISSIONS="advisor:*:*", TENANT_SCOPE_PERMISSIONS="subscriptions:*:*")
+@override_settings(
+    ROOT_SCOPE_PERMISSIONS="advisor:*:*,mixed:root:*", TENANT_SCOPE_PERMISSIONS="subscriptions:*:*,mixed:*:*"
+)
 class DualWriteMixedScopeTestCase(DualWriteTestCase):
     """Test that mixed TENANT + workspace scope roles create per-scope bindings."""
 
@@ -2942,6 +2944,16 @@ class DualWriteMixedScopeTestCase(DualWriteTestCase):
         mappings = BindingMapping.objects.filter(role=role)
         self.assertEqual(mappings.count(), 1)
         self.assertEqual(mappings.first().resource_type_name, "tenant")
+
+    def test_custom_role_mixed_wildcard(self):
+        role = self.given_v1_role("mixed", default=["mixed:*:*"])
+        mappings = list(BindingMapping.objects.filter(role=role))
+
+        self.assertEqual(len(mappings), 2)
+        self.assertCountEqual(["workspace", "tenant"], [m.resource_type_name for m in mappings])
+
+        for mapping in mappings:
+            self.assertCountEqual(mapping.mappings["role"]["permissions"], ["mixed_all_all"])
 
     def test_system_role_mixed_scope_creates_per_scope_bindings(self):
         """A system role with mixed TENANT + workspace perms creates bindings at each scope when assigned to a group."""
