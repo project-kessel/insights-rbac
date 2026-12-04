@@ -49,7 +49,10 @@ from management.permission.scope_service import (
 from management.principal.model import Principal
 from management.role.platform import platform_v2_role_uuid_for
 from management.role.v2_model import PlatformRoleV2, RoleV2
-from management.role.v2_service import is_ocm_v2_role, ocm_roles_allowed_for_workspace_binding
+from management.role.v2_util import (
+    is_ocm_v2_role,
+    ocm_roles_allowed_for_workspace_binding,
+)
 from management.role_binding.model import RoleBinding, RoleBindingGroup, RoleBindingPrincipal
 from management.role_binding.util import lookup_binding_subjects
 from management.subject import Subject, SubjectType

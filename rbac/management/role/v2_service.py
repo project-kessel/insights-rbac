@@ -24,7 +24,7 @@ from typing import Iterable, Optional
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError
-from django.db.models import Q, QuerySet
+from django.db.models import QuerySet
 from management.atomic_transactions import atomic
 from management.exceptions import NotFoundError, RequiredFieldError
 from management.inventory_replicator.inventory_replicator import (
@@ -37,14 +37,11 @@ from management.inventory_replicator.noop_replicator import NoopReplicator
 from management.inventory_replicator.outbox_replicator import OutboxReplicator
 from management.inventory_replicator.types import RelationTuple
 from management.permission.exceptions import InvalidPermissionDataError
-from management.permission.model import Permission, PermissionValue
+from management.permission.model import PermissionValue
 from management.permission.scope_service import (
     SCOPE_DISPLAY_NAME,
     Scope,
     default_implicit_resource_service,
-    permission_scope_cache,
-    resolve_workspace_scope,
-    scopes_for_resource_type,
 )
 from management.permission.service import PermissionService
 from management.role.v2_exceptions import (
@@ -57,9 +54,9 @@ from management.role.v2_exceptions import (
 )
 from management.role.v2_model import CustomRoleV2, RoleV2
 from management.role.v2_role_scope import v2_role_excluded_applications
+from management.role.v2_util import OCM_V2_ROLE_Q, filter_v2_role_bindable_to_resource
 from management.role_binding.model import RoleBinding
 from management.utils import as_uuid
-from management.workspace.model import Workspace
 
 from api.models import Tenant
 
@@ -301,7 +298,12 @@ class RoleV2Service:
 
         resource_type = params.get("resource_type")
         if resource_type:
-            queryset = self._filter_by_resource_type(queryset, resource_type, resource_id=params.get("resource_id"))
+            queryset = filter_v2_role_bindable_to_resource(
+                tenant=self.tenant,
+                queryset=queryset,
+                resource_type=resource_type,
+                resource_id=params.get("resource_id"),
+            )
         elif self.tenant is not None:
             queryset = queryset.exclude(OCM_V2_ROLE_Q)
 
@@ -314,83 +316,6 @@ class RoleV2Service:
             permission_values = [p.strip() for p in permission.split(",") if p.strip()]
             if permission_values:
                 queryset = queryset.filter(permissions__permission__in=permission_values).distinct()
-
-        return queryset
-
-    def _filter_by_resource_type(
-        self, queryset: QuerySet, resource_type: str, resource_id: Optional[str] = None
-    ) -> QuerySet:
-        """Filter roles to those whose highest permission scope maps to resource_type.
-
-        For ``resource_type=workspace``:
-        - With no ``resource_id``: DEFAULT-scoped roles (both explicit-DEFAULT
-          and workspace-granular, plus permissionless).
-        - With ``resource_id`` the root workspace UUID: only ROOT-scoped roles.
-        - With ``resource_id`` the default workspace UUID: explicit-DEFAULT +
-          workspace-granular + permissionless roles.
-        - With ``resource_id`` a standard workspace UUID: only workspace-granular
-          roles (fallback-DEFAULT).  Explicit-DEFAULT and permissionless roles
-          are excluded because they represent grants that no service checks at
-          standard workspace level.
-
-        Uses DB-level filtering with cached Permission-ID-to-Scope mappings to
-        avoid loading all roles and their permissions into Python memory.
-
-        OCM external roles are additionally excluded unless the target is the
-        tenant's default workspace (see ``ocm_roles_allowed_for_workspace_binding``).
-        """
-        matching_scopes = scopes_for_resource_type(resource_type)
-        if not matching_scopes:
-            return queryset.none()
-
-        is_standard_workspace = False
-        if resource_type == "workspace":
-            if resource_id is not None:
-                assert self.tenant is not None
-                result = resolve_workspace_scope(str(resource_id), self.tenant)
-                if result is None:
-                    return queryset.none()
-                resolved, is_standard_workspace = result
-                matching_scopes = {resolved}
-            else:
-                matching_scopes = {Scope.DEFAULT}
-
-        # Find roles that contain only (but at least one) ALL-scoped permission.
-        all_scope_only_roles = (
-            queryset.filter(permissions__id__in=permission_scope_cache.only_all_scoped_ids)
-            .exclude(permissions__in=Permission.objects.exclude(id__in=permission_scope_cache.only_all_scoped_ids))
-            .values_list("pk", flat=True)
-        )
-
-        matching_ids = permission_scope_cache.ids_for_scopes(matching_scopes - {Scope.ALL})
-        matching_scope_filter = Q(permissions__id__in=matching_ids)
-        excluded_scope_filter = None
-
-        if Scope.DEFAULT in matching_scopes:
-            # Allow roles without permissions to be found for default workspace scope.
-            matching_scope_filter |= Q(pk__in=queryset.exclude(permissions__isnull=False))
-
-        if (Scope.DEFAULT in matching_scopes) and (Scope.ROOT not in matching_scopes):
-            root_ids = permission_scope_cache.ids_for_scopes({Scope.ROOT})
-            excluded_scope_filter = Q(permissions__id__in=root_ids)
-
-        queryset = queryset.filter(matching_scope_filter | Q(pk__in=all_scope_only_roles))
-
-        if excluded_scope_filter is not None:
-            queryset = queryset.exclude(excluded_scope_filter)
-
-        if is_standard_workspace:
-            explicit_default_ids = permission_scope_cache.explicit_default_ids
-            if explicit_default_ids:
-                queryset = queryset.exclude(permissions__id__in=explicit_default_ids)
-            queryset = queryset.filter(permissions__isnull=False).distinct()
-
-        if self.tenant is not None and not ocm_roles_allowed_for_workspace_binding(
-            resource_type, resource_id, self.tenant
-        ):
-            queryset = queryset.exclude(OCM_V2_ROLE_Q)
-
-        queryset = queryset.distinct()
 
         return queryset
 
@@ -471,31 +396,3 @@ class RoleV2Service:
         CustomRoleV2.objects.filter(pk__in=(r.pk for r in roles_to_remove)).delete()
 
         return roles_to_remove
-
-
-OCM_EXTERNAL_TENANT = "ocm"
-
-OCM_V2_ROLE_Q = Q(v1_source__ext_relation__ext_tenant__name__iexact=OCM_EXTERNAL_TENANT)
-
-
-def is_ocm_v2_role(role: RoleV2) -> bool:
-    """Return True when the V2 role is a seeded OCM external role."""
-    v1_source = getattr(role, "v1_source", None)
-    if v1_source is None:
-        return False
-    ext_relation = getattr(v1_source, "ext_relation", None)
-    if ext_relation is None:
-        return False
-    ext_tenant = getattr(ext_relation, "ext_tenant", None)
-    if ext_tenant is None:
-        return False
-    return ext_tenant.name.lower() == OCM_EXTERNAL_TENANT
-
-
-def ocm_roles_allowed_for_workspace_binding(resource_type: str, resource_id: str | None, tenant: Tenant) -> bool:
-    """Return True when OCM roles may appear in list or be bound for the given resource."""
-    if resource_type != "workspace":
-        return False
-    if resource_id is None:
-        return True
-    return str(Workspace.objects.default(tenant=tenant).id) == str(resource_id)

@@ -52,7 +52,7 @@ from tests.v2_util import (
 from api.models import Tenant
 from rbac import urls
 
-CACHE_PATCH_TARGET = "management.role.v2_service.permission_scope_cache"
+CACHE_PATCH_TARGET = "management.role.v2_util.permission_scope_cache"
 
 
 def _scope_cache(tenant_perms="", root_perms="", default_perms=""):

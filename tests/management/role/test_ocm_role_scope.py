@@ -27,9 +27,8 @@ from management.role.v2_role_scope import (
 )
 from management.role.v2_service import (
     RoleV2Service,
-    is_ocm_v2_role,
-    ocm_roles_allowed_for_workspace_binding,
 )
+from management.role.v2_util import is_ocm_v2_role, ocm_roles_allowed_for_workspace_binding
 from management.role_binding.model import RoleBinding
 from management.role_binding.service import RoleBindingService
 from management.workspace.model import Workspace

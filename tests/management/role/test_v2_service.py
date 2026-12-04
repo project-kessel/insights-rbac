@@ -1062,7 +1062,7 @@ class RoleV2ServiceListResourceTypeTests(IdentityRequest):
             default_scope_permissions=["explicit_default_app:*:*"],
         )
         test_cache = PermissionScopeCache(scope_service)
-        self._cache_patcher = patch("management.role.v2_service.permission_scope_cache", test_cache)
+        self._cache_patcher = patch("management.role.v2_util.permission_scope_cache", test_cache)
         self._cache_patcher.start()
 
         self.default_perm = Permission.objects.create(permission="default_app:resource:read", tenant=self.tenant)
@@ -1182,7 +1182,7 @@ class RoleV2ServiceListAllScopeTests(IdentityRequest):
             all_scope_permissions=["all_app:*:*"],
         )
         test_cache = PermissionScopeCache(scope_service)
-        self.enterContext(patch("management.role.v2_service.permission_scope_cache", test_cache))
+        self.enterContext(patch("management.role.v2_util.permission_scope_cache", test_cache))
 
         self.default_perm = Permission.objects.create(permission="default_app:resource:read", tenant=self.tenant)
         self.root_perm = Permission.objects.create(permission="root_app:resource:read", tenant=self.tenant)
@@ -1323,7 +1323,7 @@ class RoleV2ServiceListExplicitDefaultScopeTests(IdentityRequest):
             default_scope_permissions=["explicit_app:*:*"],
         )
         test_cache = PermissionScopeCache(scope_service)
-        self._cache_patcher = patch("management.role.v2_service.permission_scope_cache", test_cache)
+        self._cache_patcher = patch("management.role.v2_util.permission_scope_cache", test_cache)
         self._cache_patcher.start()
 
         self.ws_granular_perm = Permission.objects.create(permission="granular_app:resource:read", tenant=self.tenant)
