@@ -29,6 +29,9 @@ jobs:
       window_key: ${{ steps.collect.outputs.window_key }}
       window_start: ${{ steps.collect.outputs.window_start }}
       window_end: ${{ steps.collect.outputs.window_end }}
+      generation_sha: ${{ steps.collect.outputs.generation_sha }}
+      existing_pr: ${{ steps.existing.outputs.exists }}
+      remote_branch_exists: ${{ steps.branch.outputs.exists }}
     env:
       ANTHROPIC_VERTEX_PROJECT_ID: ${{ secrets.FULLSEND_GCP_PROJECT_ID }}
       CLOUD_ML_REGION: ${{ vars.FULLSEND_GCP_REGION }}
@@ -65,10 +68,12 @@ jobs:
             <<<"$candidates")"
           count="$(jq 'length' <<<"$pull_requests")"
           window_key="$(date -u -d "$window_start" '+%Y-%m-%d')"
+          generation_sha="$(git rev-parse HEAD)"
           {
             echo "window_start=$window_start"
             echo "window_end=$window_end"
             echo "window_key=$window_key"
+            echo "generation_sha=$generation_sha"
           } >> "$GITHUB_OUTPUT"
           if (( count == 0 )); then
             echo "has_prs=false" >> "$GITHUB_OUTPUT"
@@ -97,7 +102,7 @@ jobs:
           existing="$(gh pr list \
             --repo "$GITHUB_REPOSITORY" \
             --state open \
-            --head "$GITHUB_REPOSITORY_OWNER:$branch" \
+            --head "$branch" \
             --json number \
             --jq '.[0].number // empty')"
           if [[ -n "$existing" ]]; then
@@ -107,8 +112,23 @@ jobs:
             echo "exists=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Run Fullsend documentation agent
+      - name: Check whether the documentation branch already exists
+        id: branch
         if: steps.collect.outputs.has_prs == 'true' && steps.existing.outputs.exists != 'true'
+        env:
+          WINDOW_KEY: ${{ steps.collect.outputs.window_key }}
+        run: |
+          set -euo pipefail
+          branch="automation/weekly-doc-updates-$WINDOW_KEY"
+          if [[ -n "$(git ls-remote --heads origin "refs/heads/$branch")" ]]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "Remote branch $branch already exists; skipping generation so its changes are preserved."
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Run Fullsend documentation agent
+        if: steps.collect.outputs.has_prs == 'true' && steps.existing.outputs.exists != 'true' && steps.branch.outputs.exists != 'true'
         uses: fullsend-ai/fullsend@d11de3ea0dde5aa652110b6716c19e000c426df7 # v0.57.1
         with:
           agent: weekly-doc-updates
@@ -126,7 +146,7 @@ jobs:
 
       - name: Check documentation-only changes
         id: docs
-        if: steps.collect.outputs.has_prs == 'true' && steps.existing.outputs.exists != 'true'
+        if: steps.collect.outputs.has_prs == 'true' && steps.existing.outputs.exists != 'true' && steps.branch.outputs.exists != 'true'
         run: |
           set -euo pipefail
           python3 - <<'PY'
@@ -181,27 +201,32 @@ jobs:
 
   publish:
     needs: generate
-    if: needs.generate.outputs.has_docs_changes == 'true'
+    if: >-
+      needs.generate.outputs.has_docs_changes == 'true'
+      || (needs.generate.outputs.remote_branch_exists == 'true'
+          && needs.generate.outputs.existing_pr != 'true')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: write
       pull-requests: write
     steps:
-      - name: Check out the default branch
+      - name: Check out the generation commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.repository.default_branch }}
+          ref: ${{ needs.generate.outputs.generation_sha }}
           fetch-depth: 0
           persist-credentials: false
 
       - name: Download documentation patch
+        if: needs.generate.outputs.has_docs_changes == 'true'
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: weekly-doc-updates-patch
           path: ${{ runner.temp }}/weekly-doc-updates
 
       - name: Apply and validate documentation patch
+        if: needs.generate.outputs.has_docs_changes == 'true'
         run: |
           set -euo pipefail
           patch="$RUNNER_TEMP/weekly-doc-updates/weekly-doc-updates.patch"
@@ -239,48 +264,24 @@ jobs:
               sys.exit(1)
           PY
 
-      - name: Create or reuse the documentation branch and open a draft PR
+      - name: Validate the existing documentation branch
+        id: reuse
+        if: needs.generate.outputs.remote_branch_exists == 'true' && needs.generate.outputs.existing_pr != 'true'
         env:
-          GH_TOKEN: ${{ github.token }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-          WINDOW_START: ${{ needs.generate.outputs.window_start }}
-          WINDOW_END: ${{ needs.generate.outputs.window_end }}
           WINDOW_KEY: ${{ needs.generate.outputs.window_key }}
         run: |
           set -euo pipefail
           branch="automation/weekly-doc-updates-$WINDOW_KEY"
-          existing_pr="$(gh pr list \
-            --repo "$GITHUB_REPOSITORY" \
-            --state open \
-            --head "$GITHUB_REPOSITORY_OWNER:$branch" \
-            --json number \
-            --jq '.[0].number // empty')"
-          if [[ -n "$existing_pr" ]]; then
-            echo "Draft documentation PR #$existing_pr already exists for this seven-day window; leaving it unchanged."
+          git fetch --no-tags origin "refs/heads/$DEFAULT_BRANCH:refs/remotes/origin/$DEFAULT_BRANCH"
+          git fetch --no-tags origin "refs/heads/$branch:refs/remotes/origin/$branch"
+          comparison="origin/$DEFAULT_BRANCH...origin/$branch"
+          if git diff --quiet "$comparison"; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "Remote branch $branch has no changes against $DEFAULT_BRANCH; nothing to publish."
             exit 0
           fi
-
-          remote_branch="$(git ls-remote --heads origin "refs/heads/$branch")"
-          if [[ -z "$remote_branch" ]]; then
-            git switch -c "$branch"
-            git add -- docs
-            if git diff --cached --quiet; then
-              echo "No documentation changes to publish."
-              exit 0
-            fi
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git commit -m "docs: update weekly documentation"
-            auth_header="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
-            git -c http.extraheader="AUTHORIZATION: basic $auth_header" push --set-upstream origin "$branch"
-          else
-            echo "Remote branch $branch already exists; checking it for documentation changes before opening a PR."
-            git fetch --no-tags origin "refs/heads/$branch:refs/remotes/origin/$branch"
-            if git diff --quiet "origin/$DEFAULT_BRANCH...origin/$branch"; then
-              echo "Remote branch $branch has no changes against $DEFAULT_BRANCH; nothing to publish."
-              exit 0
-            fi
-            python3 - "$DEFAULT_BRANCH" "$branch" <<'PY'
+          python3 - "$DEFAULT_BRANCH" "$branch" <<'PY'
           import subprocess
           import sys
 
@@ -305,8 +306,66 @@ jobs:
               print("Refusing to open a PR from a remote branch with file-mode changes.", file=sys.stderr)
               sys.exit(1)
           PY
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Ensure no remote branch appeared while generating
+        if: needs.generate.outputs.has_docs_changes == 'true'
+        env:
+          WINDOW_KEY: ${{ needs.generate.outputs.window_key }}
+        run: |
+          set -euo pipefail
+          branch="automation/weekly-doc-updates-$WINDOW_KEY"
+          if [[ -n "$(git ls-remote --heads origin "refs/heads/$branch")" ]]; then
+            echo "Remote branch $branch appeared while the agent was running; refusing to discard this run's patch. Rerun after reviewing the branch." >&2
+            exit 1
           fi
 
+      - name: Publish generated documentation changes
+        if: needs.generate.outputs.has_docs_changes == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          WINDOW_START: ${{ needs.generate.outputs.window_start }}
+          WINDOW_END: ${{ needs.generate.outputs.window_end }}
+          WINDOW_KEY: ${{ needs.generate.outputs.window_key }}
+        run: |
+          set -euo pipefail
+          branch="automation/weekly-doc-updates-$WINDOW_KEY"
+          git fetch --no-tags origin "refs/heads/$DEFAULT_BRANCH:refs/remotes/origin/$DEFAULT_BRANCH"
+          git switch -c "$branch"
+          git add -- docs
+          if git diff --cached --quiet; then
+            echo "No documentation changes to publish."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "docs: update weekly documentation"
+          git rebase "origin/$DEFAULT_BRANCH"
+          auth_header="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          git -c http.extraheader="AUTHORIZATION: basic $auth_header" push --set-upstream origin "$branch"
+
+      - name: Open a draft documentation PR
+        if: needs.generate.outputs.has_docs_changes == 'true' || steps.reuse.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          WINDOW_START: ${{ needs.generate.outputs.window_start }}
+          WINDOW_END: ${{ needs.generate.outputs.window_end }}
+          WINDOW_KEY: ${{ needs.generate.outputs.window_key }}
+        run: |
+          set -euo pipefail
+          branch="automation/weekly-doc-updates-$WINDOW_KEY"
+          existing_pr="$(gh pr list \
+            --repo "$GITHUB_REPOSITORY" \
+            --state open \
+            --head "$branch" \
+            --json number \
+            --jq '.[0].number // empty')"
+          if [[ -n "$existing_pr" ]]; then
+            echo "Draft documentation PR #$existing_pr already exists for this seven-day window; leaving it unchanged."
+            exit 0
+          fi
           body_file="$RUNNER_TEMP/weekly-doc-updates-pr.md"
           cat > "$body_file" <<EOF
           ## Summary
