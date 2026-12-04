@@ -25,21 +25,25 @@ from django.db.models import Q
 from django.test import TestCase, override_settings
 from django.utils import timezone
 from management.group.definer import seed_group, set_system_flag_before_update
-from management.group.model import Group
-from management.group.platform import GlobalPolicyIdService
 from management.group.inventory_api_dual_write_group_handler import (
     InventoryApiDualWriteGroupHandler,
 )
-from management.models import Workspace
-from management.permission.model import Permission
-from management.permission.scope_service import Scope
-from management.policy.model import Policy
-from management.principal.model import Principal
-from management.inventory_replicator.noop_replicator import NoopReplicator
+from management.group.model import Group
+from management.group.platform import GlobalPolicyIdService
 from management.inventory_replicator.inventory_replicator import (
     DualWriteException,
     InventoryReplicator,
     ReplicationEventType,
+)
+from management.inventory_replicator.noop_replicator import NoopReplicator
+from management.models import Workspace
+from management.permission.model import Permission
+from management.permission.scope_service import Scope, permission_scope_cache
+from management.policy.model import Policy
+from management.principal.model import Principal
+from management.role.inventory_api_dual_write_handler import (
+    InventoryApiDualWriteHandler,
+    SeedingInventoryApiDualWriteHandler,
 )
 from management.role.model import (
     Access,
@@ -49,10 +53,6 @@ from management.role.model import (
     SourceKey,
 )
 from management.role.platform import platform_v2_role_uuid_for
-from management.role.inventory_api_dual_write_handler import (
-    InventoryApiDualWriteHandler,
-    SeedingInventoryApiDualWriteHandler,
-)
 from management.role.v2_model import CustomRoleV2, RoleV2, SeededRoleV2
 from management.role_binding.model import RoleBinding, RoleBindingPrincipal
 from management.role_binding.service import RoleBindingService
@@ -78,10 +78,10 @@ from tests.logging_util import enable_logging
 from tests.util import assert_v1_v2_locally_consistent, assert_v1_v2_tuples_fully_consistent
 from tests.v2_util import bootstrap_tenant_for_v2_test, seed_v2_role_from_v1
 
-from api.cross_access.model import CrossAccountRequest
 from api.cross_access.inventory_api_dual_write_cross_access_handler import (
     InventoryApiDualWriteCrossAccessHandler,
 )
+from api.cross_access.model import CrossAccountRequest
 from api.cross_access.util import create_cross_principal
 from api.models import Tenant, User
 
@@ -121,6 +121,12 @@ class DualWriteTestCase(TestCase):
         self.ws_1_id = str(ws_1.id)
         self.ws_2_id = str(ws_2.id)
         self.ws_3_id = str(ws_3.id)
+
+        permission_scope_cache.invalidate()
+
+    def tearDown(self):
+        permission_scope_cache.invalidate()
+        super().tearDown()
 
     def switch_to_new_tenant(self, name: str, org_id: str) -> Tenant:
         """Switch to a new tenant with the given name and org_id."""

@@ -41,8 +41,6 @@ from management.permission.scope_service import (
     CONCRETE_SCOPES,
     SCOPE_DISPLAY_NAME,
     Scope,
-    default_implicit_resource_service,
-    permission_scope_cache,
     resolve_workspace_scope,
     scope_for_resource,
 )
@@ -50,6 +48,7 @@ from management.principal.model import Principal
 from management.role.platform import platform_v2_role_uuid_for
 from management.role.v2_model import PlatformRoleV2, RoleV2
 from management.role.v2_util import (
+    filter_v2_role_bindable_to_resource,
     is_ocm_v2_role,
     ocm_roles_allowed_for_workspace_binding,
 )
@@ -1219,24 +1218,16 @@ class RoleBindingService:
                 return
             expected = resolved
 
-        explicit_default_ids = permission_scope_cache.explicit_default_ids if is_standard_workspace else frozenset()
+        permitted_role_pks = set(
+            filter_v2_role_bindable_to_resource(
+                queryset=RoleV2.objects.filter(pk__in=[r.pk for r in roles]),
+                tenant=self.tenant,
+                resource_type=resource_type,
+                resource_id=resource_id,
+            ).values_list("pk", flat=True)
+        )
 
-        mismatched: list[str] = []
-        for role in roles:
-            perm_rows = list(role.permissions.values_list("id", "permission"))
-            perm_strings = [row[1] for row in perm_rows]
-            if default_implicit_resource_service.is_all_scope_only(perm_strings):
-                continue
-            role_scope = default_implicit_resource_service.highest_scope_for_permissions(perm_strings)
-            if role_scope != expected:
-                mismatched.append(f"{role.name} ({role.uuid})")
-            elif is_standard_workspace:
-                if not perm_rows:
-                    mismatched.append(f"{role.name} ({role.uuid})")
-                elif explicit_default_ids:
-                    perm_ids = {row[0] for row in perm_rows}
-                    if perm_ids & explicit_default_ids:
-                        mismatched.append(f"{role.name} ({role.uuid})")
+        mismatched = [f"{role.name} ({role.uuid})" for role in roles if role.pk not in permitted_role_pks]
 
         if mismatched:
             scope_label = "Standard Workspace" if is_standard_workspace else SCOPE_DISPLAY_NAME[expected]
