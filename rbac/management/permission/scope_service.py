@@ -332,25 +332,6 @@ class ImplicitResourceService:
 
         return scopes
 
-    def highest_scope_for_permissions(self, permissions: Iterable[str]) -> Scope:
-        """
-        Return the highest concrete scope to which any permission in permissions is assigned.
-
-        Scope.ALL is excluded since it does not correspond to a real resource.
-        When all permissions resolve to ALL, falls back to DEFAULT and logs a
-        warning so misconfiguration is visible.
-        Permission scopes are determined as if by using scope_for_permission.
-        """
-        permissions = list(permissions)
-        concrete = [s for s in (self.scope_for_permission(p) for p in permissions) if s != Scope.ALL]
-        if permissions and not concrete:
-            logger.warning(
-                "All %d permission(s) resolved to Scope.ALL; falling back to DEFAULT. "
-                "Check ALL_SCOPE_PERMISSIONS configuration.",
-                len(permissions),
-            )
-        return max(concrete, default=Scope.DEFAULT)
-
     def binding_scopes_for_role(self, role: Role) -> list["Scope"]:
         """Return the scopes at which bindings should be created for this role.
 
