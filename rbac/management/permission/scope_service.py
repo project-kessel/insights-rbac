@@ -450,39 +450,60 @@ class PermissionScopeCache:
     def __init__(self, scope_service: ImplicitResourceService):
         """Create a cache backed by the given scope service."""
         self._scope_service = scope_service
+
         self._ids_by_scope: dict[Scope, frozenset[int]] | None = None
         self._explicit_default_ids: frozenset[int] | None = None
+        self._all_scope_only_ids: frozenset[int] | None = None
+        self._ready = False
 
-    def _build(self) -> dict[Scope, frozenset[int]]:
+    def _build(self):
         from management.permission.model import Permission
+
+        if self._ready:
+            return
 
         # Includes Scope.ALL so ALL-scoped permissions are bucketed separately from concrete scopes
         result: dict[Scope, set[int]] = {scope: set() for scope in Scope}
         explicit_default: set[int] = set()
+        all_scope_only_ids: set[int] = set()
+
         for row in Permission.objects.values_list("id", "permission", named=True):
-            scope = self._scope_service.scope_for_permission(row.permission)
-            result[scope].add(row.id)
-            if scope == Scope.DEFAULT and self._scope_service.is_explicitly_scoped(row.permission):
-                explicit_default.add(row.id)
+            scopes = self._scope_service.all_scopes_for_permission(row.permission)
+
+            if scopes == {Scope.ALL}:
+                all_scope_only_ids.add(row.id)
+                continue
+
+            scopes.discard(Scope.ALL)
+
+            for scope in scopes:
+                result[scope].add(row.id)
+
+                if scope == Scope.DEFAULT and self._scope_service.is_explicitly_scoped(row.permission):
+                    explicit_default.add(row.id)
+
+        self._ids_by_scope = {s: frozenset(ids) for s, ids in result.items()}
         self._explicit_default_ids = frozenset(explicit_default)
-        return {s: frozenset(ids) for s, ids in result.items()}
+        self._all_scope_only_ids = frozenset(all_scope_only_ids)
+        self._ready = True
+
+    def _assert_built_value[T](self, value: T | None) -> T:
+        assert self._ready
+        assert value is not None
+        return value
+
+    def ids_for_scopes(self, scopes: set[Scope]) -> frozenset[int]:
+        """Return the union of Permission IDs for the given scopes."""
+        if Scope.ALL in scopes:
+            raise ValueError("It is not meaningful to find IDs for ALL scopes; see all_scope_only_ids.")
+
+        return frozenset().union(*(self.ids_by_scope.get(s, frozenset()) for s in scopes))
 
     @property
     def ids_by_scope(self) -> dict[Scope, frozenset[int]]:
         """Return the cached mapping, building it on first access."""
-        if self._ids_by_scope is None:
-            self._ids_by_scope = self._build()
-        return self._ids_by_scope
-
-    def ids_for_scopes(self, scopes: set[Scope]) -> frozenset[int]:
-        """Return the union of Permission IDs for the given scopes."""
-        return frozenset().union(*(self.ids_by_scope.get(s, frozenset()) for s in scopes))
-
-    @property
-    def only_all_scoped_ids(self) -> frozenset[int]:
-        """Return permission IDs whose only scope is ALL."""
-        # TODO this doesn't yet handle the notion of multiple scopes well
-        return self.ids_for_scopes({Scope.ALL})
+        self._build()
+        return self._assert_built_value(self._ids_by_scope)
 
     @property
     def explicit_default_ids(self) -> frozenset[int]:
@@ -492,14 +513,21 @@ class PermissionScopeCache:
         as opposed to fallback-DEFAULT permissions (workspace-granular) that
         simply didn't match any configured scope.
         """
-        _ = self.ids_by_scope  # Ensure cache is built
-        assert self._explicit_default_ids is not None
-        return self._explicit_default_ids
+        self._build()
+        return self._assert_built_value(self._explicit_default_ids)
+
+    @property
+    def all_scope_only_ids(self) -> frozenset[int]:
+        """Return permission IDs whose only scope is ALL."""
+        self._build()
+        return self._assert_built_value(self._all_scope_only_ids)
 
     def invalidate(self):
         """Clear the cached mapping so it is rebuilt on next access."""
+        self._ready = False
         self._ids_by_scope = None
         self._explicit_default_ids = None
+        self._all_scope_only_ids = None
 
 
 permission_scope_cache = PermissionScopeCache(default_implicit_resource_service)

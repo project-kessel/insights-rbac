@@ -96,8 +96,8 @@ def filter_v2_role_bindable_to_resource(
 
     # Find roles that contain only (but at least one) ALL-scoped permission.
     all_scope_only_roles = (
-        queryset.filter(permissions__id__in=permission_scope_cache.only_all_scoped_ids)
-        .exclude(permissions__in=Permission.objects.exclude(id__in=permission_scope_cache.only_all_scoped_ids))
+        queryset.filter(permissions__id__in=permission_scope_cache.all_scope_only_ids)
+        .exclude(permissions__in=Permission.objects.exclude(id__in=permission_scope_cache.all_scope_only_ids))
         .values_list("pk", flat=True)
     )
 
