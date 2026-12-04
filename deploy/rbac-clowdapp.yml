@@ -43,28 +43,11 @@ objects:
           ignore-check.kube-linter.io/minimum-three-replicas: "dont need 3 replicas - runs background processes from turnpike/weekly tasks"
       podSpec:
         image: ${IMAGE}:${IMAGE_TAG}
-        securityContext:
-          runAsNonRoot: true
-          allowPrivilegeEscalation: false
-          readOnlyRootFilesystem: true
-          seccompProfile:
-            type: RuntimeDefault
-          capabilities:
-            drop:
-              - ALL
         initContainers:
-          - env:
-            inheritEnv: true
+          - inheritEnv: true
             command:
               - sh
               - /opt/rbac/deploy/init-container-setup.sh
-            resources:
-              limits:
-                cpu: ${INIT_WORKER_CPU_LIMIT}
-                memory: ${INIT_WORKER_MEMORY_LIMIT}
-              requests:
-                cpu: ${INIT_WORKER_CPU_REQUEST}
-                memory: ${INIT_WORKER_MEMORY_REQUEST}
         command:
           - /bin/bash
           - '-c'
@@ -392,15 +375,6 @@ objects:
           ignore-check.kube-linter.io/minimum-three-replicas: "dont need 3 replicas - keeps the cron scheduled for the weekly tasks"
       podSpec:
         image: ${IMAGE}:${IMAGE_TAG}
-        securityContext:
-          runAsNonRoot: true
-          allowPrivilegeEscalation: false
-          readOnlyRootFilesystem: true
-          seccompProfile:
-            type: RuntimeDefault
-          capabilities:
-            drop:
-              - ALL
         command:
           - /bin/bash
           - '-c'
@@ -455,18 +429,8 @@ objects:
           apiPath: rbac
       podSpec:
         image: ${IMAGE}:${IMAGE_TAG}
-        securityContext:
-          runAsNonRoot: true
-          allowPrivilegeEscalation: false
-          readOnlyRootFilesystem: true
-          seccompProfile:
-            type: RuntimeDefault
-          capabilities:
-            drop:
-              - ALL
         initContainers:
-          - env:
-            inheritEnv: true
+          - inheritEnv: true
             command:
               - sh
               - /opt/rbac/deploy/init-container-setup.sh
@@ -856,22 +820,12 @@ objects:
             value: ${PARITY_CHECK_PRINCIPAL_SAMPLE_SIZE}
 
     - name: rbac-kafka-consumer
-      minReplicas: ${{RBAC_KAFKA_CONSUMER_REPLICAS}}
-      maxReplicas: ${{RBAC_KAFKA_CONSUMER_REPLICAS}}
+      replicas: ${{RBAC_KAFKA_CONSUMER_REPLICAS}}
       metadata:
         annotations:
           ignore-check.kube-linter.io/minimum-three-replicas: "A single consumer guarantees events are processed in the exact order they happened, maintaining the integrity and consistency."
       podSpec:
         image: ${IMAGE}:${IMAGE_TAG}
-        securityContext:
-          runAsNonRoot: true
-          allowPrivilegeEscalation: false
-          readOnlyRootFilesystem: true
-          seccompProfile:
-            type: RuntimeDefault
-          capabilities:
-            drop:
-              - ALL
         command: ["/opt/rbac/rbac/manage.py", "launch-rbac-kafka-consumer", "relations"]
         env:
           - name: APP_NAMESPACE
@@ -1016,22 +970,12 @@ objects:
           emptyDir: {}
 
     - name: rbac-principals-consumer
-      minReplicas: ${{RBAC_PRINCIPAL_CONSUMER_REPLICAS}}
-      maxReplicas: ${{RBAC_PRINCIPAL_CONSUMER_REPLICAS}}
+      replicas: ${{RBAC_PRINCIPAL_CONSUMER_REPLICAS}}
       metadata:
         annotations:
           ignore-check.kube-linter.io/minimum-three-replicas: "A single consumer guarantees events are processed in the exact order they happened, maintaining the integrity and consistency."
       podSpec:
         image: ${IMAGE}:${IMAGE_TAG}
-        securityContext:
-          runAsNonRoot: true
-          allowPrivilegeEscalation: false
-          readOnlyRootFilesystem: true
-          seccompProfile:
-            type: RuntimeDefault
-          capabilities:
-            drop:
-              - ALL
         command: ["/opt/rbac/rbac/manage.py", "launch-rbac-kafka-consumer", "principals"]
         env: *common_env_vars
         livenessProbe:
@@ -1072,9 +1016,6 @@ objects:
         - "--extend.query-path=/etc/config.yaml"
         - "--config.file="
         - "--web.listen-address=:9000"
-        ports:
-        - name: metrics
-          containerPort: 9000
         env:
         - name: DATABASE_HOST
           valueFrom:
@@ -1124,9 +1065,6 @@ objects:
           limits:
             cpu: ${POSTGRES_EXPORTER_CPU_LIMIT}
             memory: ${POSTGRES_EXPORTER_MEMORY_LIMIT}
-      webServices:
-        metrics:
-          enabled: true
 
     jobs:
       - name: user-id-populator
@@ -1922,19 +1860,19 @@ parameters:
   displayName: Celery Worker Concurrency
   name: CELERY_WORKER_CONCURRENCY
   value: "0"
-- description: Initial amount of CPU the init worker container will request.
+- description: Intended worker init CPU request (unsupported in ClowdApp v1alpha1).
   displayName: RBAC worker init container CPU Resource Request
   name: INIT_WORKER_CPU_REQUEST
   value: 500m
-- description: Maximum amount of CPU the init worker container can use.
+- description: Intended worker init CPU limit (unsupported in ClowdApp v1alpha1).
   displayName: RBAC worker init container CPU Resource Limit
   name: INIT_WORKER_CPU_LIMIT
   value: 2000m
-- description: Initial amount of memory the init worker container will request.
+- description: Intended worker init memory request (unsupported in ClowdApp v1alpha1).
   displayName: RBAC worker init container Memory Resource Request
   name: INIT_WORKER_MEMORY_REQUEST
   value: 512Mi
-- description: Maximum amount of memory the init worker container can use.
+- description: Intended worker init memory limit (unsupported in ClowdApp v1alpha1).
   displayName: RBAC worker init container Memory Resource Limit
   name: INIT_WORKER_MEMORY_LIMIT
   value: 3Gi
