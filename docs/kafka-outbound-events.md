@@ -15,6 +15,7 @@ RBAC produces Kafka messages on three topics to notify external services about R
 **Feature flags:**
 - `NOTIFICATIONS_ENABLED` — gates all custom resource notifications
 - `NOTIFICATIONS_RH_ENABLED` — gates Red Hat system role/group notifications
+- `NOTIFICATIONS_RH_SUMMARY_ENABLED` — sends one RH summary per delivery and organization (default `False`)
 - `skip_rh_notifications` context variable — suppresses RH notifications during seeding
 
 ### Message Envelope
@@ -93,6 +94,56 @@ Sent during system role seeding when Red Hat updates built-in roles. These are b
 | `rh-non-platform-default-role-updated` | An existing non-default system role's permissions change during seeding | `{username: "Red Hat", name, uuid}` |
 | `rh-new-role-added-to-default-access` | A system role is added to the platform default group during seeding | `{username: "Red Hat", name, uuid, role: {name, uuid}}` |
 | `rh-role-removed-from-default-access` | A system role is removed from the platform default group during seeding | `{username: "Red Hat", name, uuid, role: {name, uuid}}` |
+
+When `NOTIFICATIONS_RH_SUMMARY_ENABLED=True` (default `False`), each existing delivery instead sends one
+`rh-roles-updated-summary` notification per ready non-public tenant, built by `build_rh_summary()` in
+`notification_handlers.py`. None of the five legacy events above are sent in this mode. The message uses the same
+envelope and this payload (all six lists are always present):
+
+```json
+{
+  "username": "Red Hat",
+  "roles_created": [],
+  "roles_updated": [
+    {"name": "Example role", "uuid": "00000000-0000-0000-0000-000000000001", "platform_default": true, "admin_default": false}
+  ],
+  "roles_added_to_default_access": [],
+  "roles_removed_from_default_access": [],
+  "roles_added_to_default_admin_access": [],
+  "roles_removed_from_default_admin_access": [],
+  "default_access_changed": true,
+  "default_admin_access_changed": false
+}
+```
+
+Each list entry contains the role's `name`, `uuid`, `platform_default`, and `admin_default`. Mapping rules:
+
+- `rh-new-role-available` contributes to `roles_created`; either role update event contributes to `roles_updated`.
+  A role created anywhere in the delivery is excluded from `roles_updated`, regardless of event order.
+- Membership events contribute to `roles_added_to_default_access` / `roles_removed_from_default_access` when the
+  group's `platform_default` flag is true, and to `roles_added_to_default_admin_access` /
+  `roles_removed_from_default_admin_access` when its `admin_default` flag is true. A group with both flags contributes
+  to both sections; a group with neither contributes to neither. Membership entries describe the nested role,
+  rather than the group.
+- Each list deduplicates independently by role UUID, preserving the first occurrence's order, name and flags.
+  Repeated additions and removals remain in their respective lists; no final-state reconciliation takes place.
+- `default_access_changed` is true if either Default access membership list is nonempty or an emitted `roles_updated`
+  entry has `platform_default=true`. The equivalent rule applies to `default_admin_access_changed` and
+  `admin_default`. Role creation alone sets neither indicator; both indicators may be false.
+
+The queue stores role flags and, for membership events, group flags in a separate `rh_context` column. The stored
+`payload` retains the legacy wire format, including when an older worker sends it during rollout or rollback.
+Later changes or deletions do not reinterpret these snapshots. For events queued without a snapshot, the summary
+uses bulk lookups restricted to the public tenant for their flags. Missing roles or groups have false flags, and
+names and UUIDs always come from the event. Legacy and snapshot events may coexist in a delivery. `rh_context` is
+never sent to Kafka, in either mode, and stored payloads are never mutated during delivery.
+
+Summary batches contain `NOTIFICATIONS_RH_RATE_PER_MINUTE` tenants (at least one), with one logical notification per
+tenant per delivery, subject to the same at-least-once retry semantics. The mode is read at each batch boundary:
+changing the setting affects remaining tenants and batch size, preserving the acknowledged cursor. The settle delay,
+quiet window, advisory lock, acknowledgment checks, retries and retention remain the same. With the setting off, the
+five original event types and payloads remain unchanged. No notifications are added for deleted system roles.
+The Notifications team owns the email template and subscription migration; the legacy event types remain supported.
 
 **Trigger locations:**
 - `rbac/management/role/definer.py` — role creation and update during seeding
@@ -221,10 +272,10 @@ No additional headers.
 
 | Topic | # Events | Audience | Trigger Mechanism |
 |---|---|---|---|
-| Notifications | 16 | End users (console.redhat.com) | Explicit calls from views, serializers, and seeding code |
+| Notifications | 17 | End users (console.redhat.com) | Explicit calls from views, serializers, and seeding code |
 | External Sync | 6 | External services (BOP, IT) | Django model signals (automatic) |
 | Chrome | 3 | Console UI frontend | Django model signals (automatic) |
-| **Total** | **25** | | |
+| **Total** | **26** | | |
 
 ### Configuration Reference
 
@@ -234,6 +285,7 @@ No additional headers.
 | `MOCK_KAFKA` | `False` | Use `FakeKafkaProducer` (no-op) for dev/test |
 | `NOTIFICATIONS_ENABLED` | `False` | Enable custom resource notifications |
 | `NOTIFICATIONS_RH_ENABLED` | `False` | Enable Red Hat system notifications |
+| `NOTIFICATIONS_RH_SUMMARY_ENABLED` | `False` | Send one `rh-roles-updated-summary` per organization per delivery instead of the five legacy event types |
 | `NOTIFICATIONS_RH_RATE_PER_MINUTE` | `3000` | Target Red Hat notification messages per batch; not a hard per-minute limit |
 | `NOTIFICATIONS_RH_QUIET_START` / `NOTIFICATIONS_RH_QUIET_END` | `23:30` / `00:30` | UTC window (HH:MM, may cross midnight) in which Red Hat notifications are not sent |
 | `NOTIFICATIONS_TOPIC` | (env) | Kafka topic for user-facing notifications |

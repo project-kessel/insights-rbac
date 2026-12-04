@@ -34,5 +34,7 @@ def collected_rh_events(test_case=None):
     with on_commit:
         yield events
     events.extend(
-        RhNotificationEvent.objects.exclude(id__in=existing).order_by("created", "id").values("event_type", "payload")
+        RhNotificationEvent.objects.exclude(id__in=existing)
+        .order_by("created", "id")
+        .values("event_type", "payload", "rh_context")
     )

@@ -228,6 +228,8 @@ objects:
             value: ${NOTIFICATIONS_ENABLED}
           - name: NOTIFICATIONS_RH_ENABLED
             value: ${NOTIFICATIONS_RH_ENABLED}
+          - name: NOTIFICATIONS_RH_SUMMARY_ENABLED
+            value: ${NOTIFICATIONS_RH_SUMMARY_ENABLED}
           - name: NOTIFICATIONS_RH_RATE_PER_MINUTE
             value: ${NOTIFICATIONS_RH_RATE_PER_MINUTE}
           - name: NOTIFICATIONS_RH_QUIET_START
@@ -646,6 +648,8 @@ objects:
             value: ${NOTIFICATIONS_ENABLED}
           - name: NOTIFICATIONS_RH_ENABLED
             value: ${NOTIFICATIONS_RH_ENABLED}
+          - name: NOTIFICATIONS_RH_SUMMARY_ENABLED
+            value: ${NOTIFICATIONS_RH_SUMMARY_ENABLED}
           - name: KAFKA_ENABLED
             value: ${KAFKA_ENABLED}
           - name: DR_RELATIONS_RECONCILE_ENABLED
@@ -1236,6 +1240,8 @@ objects:
               value: ${NOTIFICATIONS_ENABLED}
             - name: NOTIFICATIONS_RH_ENABLED
               value: ${NOTIFICATIONS_RH_ENABLED}
+            - name: NOTIFICATIONS_RH_SUMMARY_ENABLED
+              value: ${NOTIFICATIONS_RH_SUMMARY_ENABLED}
             - name: KAFKA_ENABLED
               value: ${KAFKA_ENABLED}
             - name: NOTIFICATIONS_TOPIC
@@ -1469,6 +1475,8 @@ objects:
               value: ${NOTIFICATIONS_ENABLED}
             - name: NOTIFICATIONS_RH_ENABLED
               value: ${NOTIFICATIONS_RH_ENABLED}
+            - name: NOTIFICATIONS_RH_SUMMARY_ENABLED
+              value: ${NOTIFICATIONS_RH_SUMMARY_ENABLED}
             - name: KAFKA_ENABLED
               value: ${KAFKA_ENABLED}
             - name: NOTIFICATIONS_TOPIC
@@ -1982,6 +1990,9 @@ parameters:
   value: 'False'
 - description: Enable sending out notification events of Red Hat changes
   name: NOTIFICATIONS_RH_ENABLED
+  value: 'False'
+- description: Send one summary notification per organization for each Red Hat role notification delivery
+  name: NOTIFICATIONS_RH_SUMMARY_ENABLED
   value: 'False'
 - description: Target Red Hat role notification messages per batch; the beat task sends one batch per minute
   name: NOTIFICATIONS_RH_RATE_PER_MINUTE

@@ -59,6 +59,8 @@ class RhNotificationEvent(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid7, editable=False)
     event_type = models.CharField(max_length=255)
     payload = models.JSONField()
+    # Older workers send payload verbatim. Keep summary-only flags in a separate column.
+    rh_context = models.JSONField(null=True)
     created = models.DateTimeField(default=timezone.now)
     delivery = models.ForeignKey(RhNotificationDelivery, null=True, on_delete=models.CASCADE, related_name="events")
 
