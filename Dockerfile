@@ -1,4 +1,4 @@
-FROM registry.access.redhat.com/hi/python:3.12-fips-builder@sha256:e3a4cd8345396bca3f68846527c8fe3ce14ab0b6a21e310a06afaa7c815de324 AS base
+FROM registry.access.redhat.com/hi/python:3.15-fips-builder@sha256:5158bbf08d06dcfbc78ea0506906e709a53ac767242baf965cfce86cc29d1266 AS base
 
 USER root
 
@@ -121,7 +121,7 @@ ARG GIT_COMMIT=undefined
 ENV GIT_COMMIT=${GIT_COMMIT}
 
 # Runtime stage
-FROM registry.access.redhat.com/hi/core-runtime:2.43-openssl-fips@sha256:2f40d8046774ce75fb7d9bdba481424edc9962bb2e894509169b6fdc5724e44f
+FROM registry.access.redhat.com/hi/core-runtime:2.43-openssl-fips@sha256:727edca2d13cec285f3556a3aa6be36c2fc0ca7825cc2aa0ced3c6fc16fa027a
 
 ENV APP_ROOT=/opt/rbac \
     APP_HOME=/opt/rbac/rbac \
