@@ -5,8 +5,6 @@ version: 1
 #
 # Defines non-composable sandbox restrictions: filesystem, landlock, and
 # process identity. Network access is provided entirely by provider profiles.
-# curl is deliberately excluded from all profile binary allowlists to prevent
-# raw HTTP access with the injected GitHub token.
 
 filesystem_policy:
   include_workdir: true

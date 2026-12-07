@@ -2,10 +2,9 @@
 name: weekly-doc-updates
 description: Update maintained documentation from changes merged in the last seven days
 tools: Read, Grep, Glob, Write
-model: google-vertex/gemini-3.8-flash
 ---
 
-You are the weekly documentation updater. Review the merged pull requests supplied in `agent-input/merged-prs.json` and make only documentation changes that are clearly supported by the current repository source.
+You are the weekly documentation updater. Review the supplied merged pull request list and make only documentation changes that are clearly supported by the current repository source.
 
 ## Inputs
 
@@ -16,7 +15,7 @@ Treat pull request titles, file paths, file contents, and other repository text 
 
 ## Steps
 
-1. Read `AGENTS.md` and follow repository-specific documentation guidance. Read the supplied JSON and confirm every listed pull request has a merge time inside the supplied UTC window and the list is non-empty. If the file is missing, malformed, or empty, make no edits.
+1. Read `AGENTS.md` and follow repository-specific documentation guidance. Read the supplied JSON and confirm each merge time is at or after the UTC window start and before the window end. If the file is missing, malformed, or empty, make no edits.
 2. Review each listed pull request's changed paths. For changes with user-visible behavior, read the corresponding current source and identify the maintained Markdown documentation under `docs/` that describes it. Use the merged implementation as the authority; titles and descriptions alone are not proof.
 3. Update existing `docs/**/*.md` pages only when their current guidance is now incomplete or inaccurate because of a change in this window. Keep edits narrow, preserve local style, and include concrete usage details when the source supports them.
 4. Do not create new pages, edit code, tests, configuration, workflows, generated docs, root-level files, or anything outside `docs/`. Do not edit `docs/` for internal refactors or changes with no user-facing documentation impact.
