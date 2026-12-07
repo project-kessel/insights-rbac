@@ -19,6 +19,7 @@
 from django.test import override_settings
 from management.exceptions import InvalidFieldError
 from management.models import Permission, Role
+from management.permission.scope_service import permission_scope_cache
 from management.role.model import Access, ExtRoleRelation, ExtTenant
 from management.role.v2_model import RoleV2, SeededRoleV2
 from management.role.v2_role_scope import (
@@ -26,9 +27,8 @@ from management.role.v2_role_scope import (
 )
 from management.role.v2_service import (
     RoleV2Service,
-    is_ocm_v2_role,
-    ocm_roles_allowed_for_workspace_binding,
 )
+from management.role.v2_util import is_ocm_v2_role, ocm_roles_allowed_for_workspace_binding
 from management.role_binding.model import RoleBinding
 from management.role_binding.service import RoleBindingService
 from management.workspace.model import Workspace
@@ -154,6 +154,7 @@ class OcmRoleV2ListTests(IdentityRequest):
 
     def setUp(self):
         super().setUp()
+        permission_scope_cache.invalidate()
         v2_role_excluded_application_permission_ids_cache.invalidate()
         self.service = RoleV2Service(tenant=self.tenant)
         bootstrap_result = bootstrap_tenant_for_v2_test(self.tenant)
@@ -171,6 +172,7 @@ class OcmRoleV2ListTests(IdentityRequest):
         self.non_ocm_role.permissions.add(inv_perm)
 
     def tearDown(self):
+        permission_scope_cache.invalidate()
         v2_role_excluded_application_permission_ids_cache.invalidate()
         RoleV2.objects.filter(tenant=self.tenant).delete()
         Permission.objects.filter(tenant=self.tenant).delete()
@@ -432,11 +434,11 @@ class OcmMigrationWorkspaceFilterTests(IdentityRequest):
     def test_migration_skips_non_default_workspace_for_ocm_role(self):
         """v1_role_to_v2_bindings must not create bindings for non-default workspaces on OCM roles."""
         from management.role.model import ResourceDefinition
+        from migration_tool.models import V2boundresource
         from migration_tool.sharedSystemRolesReplicatedRoleBindings import (
             constant_bound_resource,
             v1_role_to_v2_bindings,
         )
-        from migration_tool.models import V2boundresource
 
         # Add resource def pointing to a non-default (standard) workspace
         ResourceDefinition.objects.create(
@@ -473,11 +475,11 @@ class OcmMigrationWorkspaceFilterTests(IdentityRequest):
     def test_migration_keeps_default_workspace_for_ocm_role(self):
         """v1_role_to_v2_bindings retains bindings for the default workspace on OCM roles."""
         from management.role.model import ResourceDefinition
+        from migration_tool.models import V2boundresource
         from migration_tool.sharedSystemRolesReplicatedRoleBindings import (
             constant_bound_resource,
             v1_role_to_v2_bindings,
         )
-        from migration_tool.models import V2boundresource
 
         # Add resource def pointing to the default workspace
         ResourceDefinition.objects.create(
@@ -514,11 +516,11 @@ class OcmMigrationWorkspaceFilterTests(IdentityRequest):
     def test_migration_non_ocm_role_keeps_non_default_workspace(self):
         """Non-OCM roles are not affected by the OCM workspace filter."""
         from management.role.model import ResourceDefinition
+        from migration_tool.models import V2boundresource
         from migration_tool.sharedSystemRolesReplicatedRoleBindings import (
             constant_bound_resource,
             v1_role_to_v2_bindings,
         )
-        from migration_tool.models import V2boundresource
 
         # Create a non-OCM V1 role with a group.id resource def for non-default workspace
         non_ocm_role = Role.objects.create(

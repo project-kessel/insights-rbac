@@ -171,8 +171,8 @@ class ImplicitResourceService:
 
     def __init__(
         self,
-        root_scope_permissions: list[str],
-        tenant_scope_permissions: list[str],
+        root_scope_permissions: list[str] | None = None,
+        tenant_scope_permissions: list[str] | None = None,
         default_scope_permissions: list[str] | None = None,
         all_scope_permissions: list[str] | None = None,
     ):
@@ -187,13 +187,17 @@ class ImplicitResourceService:
         All sets are represented as V1 permission strings (valid for _PermissionDescriptor.parse_v1).
         All sets may contain wildcards.
 
-        For a given permission, scope_for_permission checks more specific wildcard candidates before broader
-        ones (see scope_for_permission). Listing both ``rbac:*:*`` in tenant_scope_permissions and
-        ``rbac:role_binding:*`` in default_scope_permissions therefore binds role_binding at default workspace
-        and other rbac permissions at tenant scope.
+        See all_scopes_for_permission for how the parameters are used to compute scopes.
         """
+        if root_scope_permissions is None:
+            root_scope_permissions = []
+
+        if tenant_scope_permissions is None:
+            tenant_scope_permissions = []
+
         if default_scope_permissions is None:
             default_scope_permissions = []
+
         if all_scope_permissions is None:
             all_scope_permissions = []
 
@@ -270,34 +274,14 @@ class ImplicitResourceService:
     def is_explicitly_scoped(self, permission: str) -> bool:
         """Return True if the permission matches any configured scope entry.
 
-        A permission is explicitly scoped when it (or a wildcard that covers it)
-        appears in root_scope_permissions, tenant_scope_permissions,
-        default_scope_permissions, or all_scope_permissions.  Permissions that fall through to the
-        ``Scope.DEFAULT`` fallback in ``scope_for_permission`` are NOT
-        explicitly scoped -- they are "workspace-granular".
+        A permission is explicitly scoped when it (or a wildcard that covers it) appears in root_scope_permissions,
+        tenant_scope_permissions, default_scope_permissions, or all_scope_permissions.
         """
         candidates = self._wildcard_candidates(PermissionValue.parse_v1(permission))
         return any(candidate in self._permissions_map for candidate in candidates)
 
-    def scope_for_permission(self, permission: str) -> Scope:
-        """
-        Return the scope that a permission binds to using this object's configured permissions.
-
-        The argument shall be a V1 permission string (as if for _PermissionDescriptor.parse_v1).
-        The permission may be a wildcard.
-
-        Matching precedence (highest to lowest):
-        1. Exact app:resource_type:verb match.
-        2. Wildcard app:resource_type:* match.
-        3. Wildcard app:*:verb match.
-        4. Wildcard app:*:* match.
-        5. Finally, if no match exists, the DEFAULT scope (including explicit patterns from default_scope_permissions
-        / DEFAULT_SCOPE_PERMISSIONS when they match a candidate).
-
-        Note that, if the permission is a wildcard, some of these steps will be redundant. For instance,
-        if the permission is app:*:verb, there are only two possible matches: app:*:verb and app:*:*.
-        """
-        candidates = self._wildcard_candidates(PermissionValue.parse_v1(permission))
+    def _direct_scope_for_permission(self, permission: PermissionValue) -> Scope:
+        candidates = self._wildcard_candidates(permission)
 
         for candidate in candidates:
             scope = self._permissions_map.get(candidate)
@@ -307,62 +291,42 @@ class ImplicitResourceService:
 
         return Scope.DEFAULT
 
-    def all_scopes_for_permission(self, permission: str) -> set["Scope"]:
+    def _subsumed_scopes_for_permission(self, permission: PermissionValue) -> set[Scope]:
+        if not permission.is_wildcard:
+            return set()
+
+        return {
+            configured_scope
+            for configured_perm, configured_scope in self._permissions_map.items()
+            if permission.subsumes(configured_perm)
+        }
+
+    def all_scopes_for_permission(self, permission: str) -> set[Scope]:
         """Return every scope that a permission covers, including scopes of narrower patterns it subsumes.
 
-        For a concrete permission like ``subscriptions:organization:read``, this returns the
-        same single scope as ``scope_for_permission``.
+        A permission has the union of the following scopes:
+        * The scope assigned to the permission that most closely subsumes it (or, if no such permission exists,
+          the DEFAULT scope).
+        * If the permission is a wildcard, the scopes assigned to permissions that the permission subsumes.
 
-        For a wildcard like ``subscriptions:*:*``, this additionally checks whether any
-        more-specific patterns in the scope map (e.g. ``subscriptions:reports:*``) belong to
-        a different scope. If so, the wildcard effectively spans both scopes.
+        The most closely subsuming permission is searched for in the following order:
+        1. Exact app:resource_type:verb match.
+        2. Wildcard app:resource_type:* match.
+        3. Wildcard app:*:verb match.
+        4. Wildcard app:*:* match.
+        5. Finally, if no prior match exists, the DEFAULT scope.
+
+        Note that, if the permission is a wildcard, some of these steps will be redundant. For instance,
+        if the permission is app:*:verb, there are only two possible matches: app:*:verb and app:*:*.
         """
         parsed = PermissionValue.parse_v1(permission)
-        primary_scope = self.scope_for_permission(permission)
-        scopes = {primary_scope}
 
-        if not parsed.is_wildcard:
-            return scopes
+        return {
+            self._direct_scope_for_permission(parsed),
+            *self._subsumed_scopes_for_permission(parsed),
+        }
 
-        for configured_perm, configured_scope in self._permissions_map.items():
-            if configured_scope == primary_scope:
-                continue
-            if parsed.subsumes(configured_perm):
-                scopes.add(configured_scope)
-
-        return scopes
-
-    def highest_scope_for_permissions(self, permissions: Iterable[str]) -> Scope:
-        """
-        Return the highest concrete scope to which any permission in permissions is assigned.
-
-        Scope.ALL is excluded since it does not correspond to a real resource.
-        When all permissions resolve to ALL, falls back to DEFAULT and logs a
-        warning so misconfiguration is visible.
-        Permission scopes are determined as if by using scope_for_permission.
-        """
-        permissions = list(permissions)
-        concrete = [s for s in (self.scope_for_permission(p) for p in permissions) if s != Scope.ALL]
-        if permissions and not concrete:
-            logger.warning(
-                "All %d permission(s) resolved to Scope.ALL; falling back to DEFAULT. "
-                "Check ALL_SCOPE_PERMISSIONS configuration.",
-                len(permissions),
-            )
-        return max(concrete, default=Scope.DEFAULT)
-
-    def is_all_scope_only(self, permissions: Iterable[str]) -> bool:
-        """
-        Return True if every permission in permissions resolves to Scope.ALL.
-
-        Returns False for an empty iterable, since a permissionless role has no
-        scope-agnostic permissions to bypass scope validation for.
-        Permission scopes are determined as if by using scope_for_permission.
-        """
-        permissions = list(permissions)
-        return bool(permissions) and all(self.scope_for_permission(p) == Scope.ALL for p in permissions)
-
-    def binding_scopes_for_role(self, role: Role) -> list["Scope"]:
+    def binding_scopes_for_role(self, role: Role) -> list[Scope]:
         """Return the scopes at which bindings should be created for this role.
 
         If the role has mixed scopes including TENANT, TENANT is split out and the
@@ -371,31 +335,6 @@ class ImplicitResourceService:
         """
         # TODO: this may need to eventually take into account resource definitions for custom roles.
         return binding_scopes_for_permissions((a.permission.permission for a in role.access.all()), self)
-
-    def v2_bound_resource_for_permission(
-        self,
-        permissions: Iterable[str],
-        tenant_org_id: str,
-        root_workspace_id: str,
-        default_workspace_id: str,
-    ) -> V2boundresource:
-        """
-        Return a V2boundresource corresponding the highest scope for any permission in permissions.
-
-        The appropriate scope is determined as if by highest_scope_for_permissions. A V2boundresource is then
-        returned, bound to the appropriate provided resource.
-        """
-        scope = self.highest_scope_for_permissions(permissions)
-
-        if scope == Scope.TENANT:
-            tenant_resource_id = Tenant.org_id_to_tenant_resource_id(tenant_org_id)
-            return V2boundresource(resource_type=("rbac", "tenant"), resource_id=tenant_resource_id)
-        elif scope == Scope.ROOT:
-            return V2boundresource(resource_type=("rbac", "workspace"), resource_id=root_workspace_id)
-        elif scope == Scope.DEFAULT:
-            return V2boundresource(resource_type=("rbac", "workspace"), resource_id=default_workspace_id)
-        else:
-            raise AssertionError(f"Unexpected scope: {scope}")
 
 
 SCOPE_RESOURCE_TYPE: dict[Scope, str] = {
@@ -475,33 +414,60 @@ class PermissionScopeCache:
     def __init__(self, scope_service: ImplicitResourceService):
         """Create a cache backed by the given scope service."""
         self._scope_service = scope_service
+
         self._ids_by_scope: dict[Scope, frozenset[int]] | None = None
         self._explicit_default_ids: frozenset[int] | None = None
+        self._all_scope_only_ids: frozenset[int] | None = None
+        self._ready = False
 
-    def _build(self) -> dict[Scope, frozenset[int]]:
+    def _build(self):
         from management.permission.model import Permission
+
+        if self._ready:
+            return
 
         # Includes Scope.ALL so ALL-scoped permissions are bucketed separately from concrete scopes
         result: dict[Scope, set[int]] = {scope: set() for scope in Scope}
         explicit_default: set[int] = set()
+        all_scope_only_ids: set[int] = set()
+
         for row in Permission.objects.values_list("id", "permission", named=True):
-            scope = self._scope_service.scope_for_permission(row.permission)
-            result[scope].add(row.id)
-            if scope == Scope.DEFAULT and self._scope_service.is_explicitly_scoped(row.permission):
-                explicit_default.add(row.id)
+            scopes = self._scope_service.all_scopes_for_permission(row.permission)
+
+            if scopes == {Scope.ALL}:
+                all_scope_only_ids.add(row.id)
+                continue
+
+            scopes.discard(Scope.ALL)
+
+            for scope in scopes:
+                result[scope].add(row.id)
+
+                if scope == Scope.DEFAULT and self._scope_service.is_explicitly_scoped(row.permission):
+                    explicit_default.add(row.id)
+
+        self._ids_by_scope = {s: frozenset(ids) for s, ids in result.items()}
         self._explicit_default_ids = frozenset(explicit_default)
-        return {s: frozenset(ids) for s, ids in result.items()}
+        self._all_scope_only_ids = frozenset(all_scope_only_ids)
+        self._ready = True
+
+    def _assert_built_value[T](self, value: T | None) -> T:
+        assert self._ready
+        assert value is not None
+        return value
+
+    def ids_for_scopes(self, scopes: set[Scope]) -> frozenset[int]:
+        """Return the union of Permission IDs for the given scopes."""
+        if Scope.ALL in scopes:
+            raise ValueError("It is not meaningful to find IDs for ALL scopes; see all_scope_only_ids.")
+
+        return frozenset().union(*(self.ids_by_scope.get(s, frozenset()) for s in scopes))
 
     @property
     def ids_by_scope(self) -> dict[Scope, frozenset[int]]:
         """Return the cached mapping, building it on first access."""
-        if self._ids_by_scope is None:
-            self._ids_by_scope = self._build()
-        return self._ids_by_scope
-
-    def ids_for_scopes(self, scopes: set[Scope]) -> frozenset[int]:
-        """Return the union of Permission IDs for the given scopes."""
-        return frozenset().union(*(self.ids_by_scope.get(s, frozenset()) for s in scopes))
+        self._build()
+        return self._assert_built_value(self._ids_by_scope)
 
     @property
     def explicit_default_ids(self) -> frozenset[int]:
@@ -511,14 +477,21 @@ class PermissionScopeCache:
         as opposed to fallback-DEFAULT permissions (workspace-granular) that
         simply didn't match any configured scope.
         """
-        _ = self.ids_by_scope  # Ensure cache is built
-        assert self._explicit_default_ids is not None
-        return self._explicit_default_ids
+        self._build()
+        return self._assert_built_value(self._explicit_default_ids)
+
+    @property
+    def all_scope_only_ids(self) -> frozenset[int]:
+        """Return permission IDs whose only scope is ALL."""
+        self._build()
+        return self._assert_built_value(self._all_scope_only_ids)
 
     def invalidate(self):
         """Clear the cached mapping so it is rebuilt on next access."""
+        self._ready = False
         self._ids_by_scope = None
         self._explicit_default_ids = None
+        self._all_scope_only_ids = None
 
 
 permission_scope_cache = PermissionScopeCache(default_implicit_resource_service)
