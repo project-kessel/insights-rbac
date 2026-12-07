@@ -80,9 +80,8 @@ def bound_resource_resolver_from_map(
 ) -> ScopeBoundResourceResolver:
     """Return a resolver that maps scope to the set of bound resources.
 
-    ``resource_map`` must contain an entry for every scope returned by
-    ``scope_for_permission`` for permissions being migrated. Use
-    ``with_workspace_scope_inheritance`` when building from binding scopes.
+    ``resource_map`` must contain an entry for every scope returned by ``all_scopes_for_permission`` for permissions
+    being migrated. Use ``with_workspace_scope_inheritance`` when building from binding scopes.
     """
     return lambda scope: resource_map[scope]
 

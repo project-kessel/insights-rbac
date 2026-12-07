@@ -171,8 +171,8 @@ class ImplicitResourceService:
 
     def __init__(
         self,
-        root_scope_permissions: list[str],
-        tenant_scope_permissions: list[str],
+        root_scope_permissions: list[str] | None = None,
+        tenant_scope_permissions: list[str] | None = None,
         default_scope_permissions: list[str] | None = None,
         all_scope_permissions: list[str] | None = None,
     ):
@@ -187,13 +187,17 @@ class ImplicitResourceService:
         All sets are represented as V1 permission strings (valid for _PermissionDescriptor.parse_v1).
         All sets may contain wildcards.
 
-        For a given permission, scope_for_permission checks more specific wildcard candidates before broader
-        ones (see scope_for_permission). Listing both ``rbac:*:*`` in tenant_scope_permissions and
-        ``rbac:role_binding:*`` in default_scope_permissions therefore binds role_binding at default workspace
-        and other rbac permissions at tenant scope.
+        See all_scopes_for_permission for how the parameters are used to compute scopes.
         """
+        if root_scope_permissions is None:
+            root_scope_permissions = []
+
+        if tenant_scope_permissions is None:
+            tenant_scope_permissions = []
+
         if default_scope_permissions is None:
             default_scope_permissions = []
+
         if all_scope_permissions is None:
             all_scope_permissions = []
 
@@ -270,34 +274,14 @@ class ImplicitResourceService:
     def is_explicitly_scoped(self, permission: str) -> bool:
         """Return True if the permission matches any configured scope entry.
 
-        A permission is explicitly scoped when it (or a wildcard that covers it)
-        appears in root_scope_permissions, tenant_scope_permissions,
-        default_scope_permissions, or all_scope_permissions.  Permissions that fall through to the
-        ``Scope.DEFAULT`` fallback in ``scope_for_permission`` are NOT
-        explicitly scoped -- they are "workspace-granular".
+        A permission is explicitly scoped when it (or a wildcard that covers it) appears in root_scope_permissions,
+        tenant_scope_permissions, default_scope_permissions, or all_scope_permissions.
         """
         candidates = self._wildcard_candidates(PermissionValue.parse_v1(permission))
         return any(candidate in self._permissions_map for candidate in candidates)
 
-    def scope_for_permission(self, permission: str) -> Scope:
-        """
-        Return the scope that a permission binds to using this object's configured permissions.
-
-        The argument shall be a V1 permission string (as if for _PermissionDescriptor.parse_v1).
-        The permission may be a wildcard.
-
-        Matching precedence (highest to lowest):
-        1. Exact app:resource_type:verb match.
-        2. Wildcard app:resource_type:* match.
-        3. Wildcard app:*:verb match.
-        4. Wildcard app:*:* match.
-        5. Finally, if no match exists, the DEFAULT scope (including explicit patterns from default_scope_permissions
-        / DEFAULT_SCOPE_PERMISSIONS when they match a candidate).
-
-        Note that, if the permission is a wildcard, some of these steps will be redundant. For instance,
-        if the permission is app:*:verb, there are only two possible matches: app:*:verb and app:*:*.
-        """
-        candidates = self._wildcard_candidates(PermissionValue.parse_v1(permission))
+    def _direct_scope_for_permission(self, permission: PermissionValue) -> Scope:
+        candidates = self._wildcard_candidates(permission)
 
         for candidate in candidates:
             scope = self._permissions_map.get(candidate)
@@ -307,32 +291,42 @@ class ImplicitResourceService:
 
         return Scope.DEFAULT
 
-    def all_scopes_for_permission(self, permission: str) -> set["Scope"]:
+    def _subsumed_scopes_for_permission(self, permission: PermissionValue) -> set[Scope]:
+        if not permission.is_wildcard:
+            return set()
+
+        return {
+            configured_scope
+            for configured_perm, configured_scope in self._permissions_map.items()
+            if permission.subsumes(configured_perm)
+        }
+
+    def all_scopes_for_permission(self, permission: str) -> set[Scope]:
         """Return every scope that a permission covers, including scopes of narrower patterns it subsumes.
 
-        For a concrete permission like ``subscriptions:organization:read``, this returns the
-        same single scope as ``scope_for_permission``.
+        A permission has the union of the following scopes:
+        * The scope assigned to the permission that most closely subsumes it (or, if no such permission exists,
+          the DEFAULT scope).
+        * If the permission is a wildcard, the scopes assigned to permissions that the permission subsumes.
 
-        For a wildcard like ``subscriptions:*:*``, this additionally checks whether any
-        more-specific patterns in the scope map (e.g. ``subscriptions:reports:*``) belong to
-        a different scope. If so, the wildcard effectively spans both scopes.
+        The most closely subsuming permission is searched for in the following order:
+        1. Exact app:resource_type:verb match.
+        2. Wildcard app:resource_type:* match.
+        3. Wildcard app:*:verb match.
+        4. Wildcard app:*:* match.
+        5. Finally, if no prior match exists, the DEFAULT scope.
+
+        Note that, if the permission is a wildcard, some of these steps will be redundant. For instance,
+        if the permission is app:*:verb, there are only two possible matches: app:*:verb and app:*:*.
         """
         parsed = PermissionValue.parse_v1(permission)
-        primary_scope = self.scope_for_permission(permission)
-        scopes = {primary_scope}
 
-        if not parsed.is_wildcard:
-            return scopes
+        return {
+            self._direct_scope_for_permission(parsed),
+            *self._subsumed_scopes_for_permission(parsed),
+        }
 
-        for configured_perm, configured_scope in self._permissions_map.items():
-            if configured_scope == primary_scope:
-                continue
-            if parsed.subsumes(configured_perm):
-                scopes.add(configured_scope)
-
-        return scopes
-
-    def binding_scopes_for_role(self, role: Role) -> list["Scope"]:
+    def binding_scopes_for_role(self, role: Role) -> list[Scope]:
         """Return the scopes at which bindings should be created for this role.
 
         If the role has mixed scopes including TENANT, TENANT is split out and the

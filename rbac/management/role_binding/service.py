@@ -1176,18 +1176,11 @@ class RoleBindingService:
     def _validate_role_scopes(self, roles: list[RoleV2], resource_type: str, resource_id: str) -> None:
         """Validate that each role's highest scope matches the target resource.
 
-        Uses ``ImplicitResourceService.highest_scope_for_permissions`` to compute
-        the scope from each role's permission strings.
-
-        For standard (child) workspaces, additionally rejects roles that have
-        any explicit-DEFAULT permissions or no permissions at all, since those
-        represent grants no service checks at that workspace level.
-
-        Must be called after ``_validate_resource`` which ensures the resource
-        exists. Empty *roles* is valid (means "unbind all") and skips the check.
+        Uses filter_v2_role_bindable_to_resource to determine whether the provided roles can be bound to the provided
+        resource.
 
         Raises:
-            InvalidFieldError: If any role's scope does not match the resource.
+            InvalidFieldError: If any role cannot be bound to the resource.
             NotFoundError: If the resource cannot be resolved to a scope (should
                 not happen when ``_validate_resource`` ran first).
         """
