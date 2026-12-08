@@ -170,9 +170,6 @@ class RoleBindingService:
         subject_id = params.get("subject_id")
         exclude_sources = params.get("exclude_sources", ExcludeSources.NONE)
 
-        # TODO(RHCLOUD-50990): Remove once the RHCLOUD-50168 backfill has run for existing opt-in tenants.
-        self._ensure_default_bindings_exist()
-
         binding_uuids, exclude_direct = self._resolve_inherited_bindings(exclude_sources, resource_type, resource_id)
 
         if subject_type == SubjectType.USER:
@@ -209,9 +206,6 @@ class RoleBindingService:
             Ordering is handled by V2CursorPagination.get_ordering() to ensure
             cursor pagination works correctly with the requested order_by parameter.
         """
-        # TODO(RHCLOUD-50990): Remove once the RHCLOUD-50168 backfill has run for existing opt-in tenants.
-        self._ensure_default_bindings_exist()
-
         resource_id = params.get("resource_id")
         resource_type = params.get("resource_type")
         exclude_sources = params.get("exclude_sources", ExcludeSources.NONE)
@@ -708,54 +702,23 @@ class RoleBindingService:
         """
         return lookup_binding_subjects(resource_type, resource_id)
 
-    def _ensure_default_bindings_exist(self) -> None:
-        """Lazily create default role bindings if they don't exist.
-
-        .. deprecated::
-            Temporary path for tenants that opted in before default bindings were
-            created eagerly on opt-in.  Remove this method **and both call sites**
-            once the RHCLOUD-50168 backfill has run for existing opt-in tenants
-            (tracked in RHCLOUD-50990).
-
-        Checks ADMIN binding count as a fast-path: if all 3 ADMIN bindings
-        exist, default bindings have already been processed for this tenant.
-        """
-        try:
-            mapping = self.tenant.tenant_mapping
-        except TenantMapping.DoesNotExist:
-            logger.debug(f"No tenant mapping for tenant {self.tenant.org_id}, skipping default bindings")
-            return
-
-        # Fast path: check if ADMIN bindings exist (always created regardless of custom group)
-        # If all ADMIN bindings exist, default bindings have been processed for this tenant
-        admin_binding_uuids = [
-            mapping.default_role_binding_uuid_for(DefaultAccessType.ADMIN, s) for s in CONCRETE_SCOPES
-        ]
-        existing_admin_count = RoleBinding.objects.filter(uuid__in=admin_binding_uuids).count()
-
-        if existing_admin_count == len(CONCRETE_SCOPES):
-            # All ADMIN bindings exist - default bindings already processed
-            return
-
-        # ADMIN bindings don't all exist - need to create missing bindings
-        self.create_default_bindings(mapping)
-
-    def create_default_bindings(self, mapping: TenantMapping) -> None:
+    def create_default_bindings(self, mapping: TenantMapping, *, allow_incomplete: bool = False) -> None:
         """Create any missing default role bindings for the tenant.
 
         USER bindings are skipped when the tenant has a custom default group, since that
         group replaces the platform default access.
 
-        Missing platform roles are logged and swallowed rather than raised, so that callers
-        (lazy creation on read, V2 opt-in) are not aborted by an incomplete seeding state.
-        The bindings are created later, once seeding has caught up.
-
         Args:
             mapping: The tenant mapping containing default UUIDs
+            allow_incomplete: Let the backfill report missing platform roles or workspaces as incomplete.
         """
         try:
-            self._create_all_default_bindings(mapping, skip_user_bindings=self._has_custom_default_group())
+            self._create_all_default_bindings(
+                mapping, skip_user_bindings=self._has_custom_default_group(), allow_incomplete=allow_incomplete
+            )
         except DefaultGroupNotAvailableError:
+            if not allow_incomplete:
+                raise
             logger.warning(
                 f"Platform roles not available, skipping default binding creation for tenant {self.tenant.org_id}"
             )
@@ -776,7 +739,9 @@ class RoleBindingService:
         return Group.objects.filter(tenant=self.tenant, platform_default=True).exists()
 
     @transaction.atomic
-    def _create_all_default_bindings(self, mapping: TenantMapping, skip_user_bindings: bool = False) -> None:
+    def _create_all_default_bindings(
+        self, mapping: TenantMapping, *, skip_user_bindings: bool, allow_incomplete: bool
+    ) -> None:
         """Create all default role bindings for all scopes in a single transaction.
 
         Creates admin default bindings for all 3 scopes, and optionally user default bindings
@@ -786,6 +751,7 @@ class RoleBindingService:
             mapping: The tenant mapping containing default UUIDs
             skip_user_bindings: If True, skip creating USER default bindings
                 (used when tenant has custom default group)
+            allow_incomplete: Skip scopes whose required workspaces are missing.
         """
         policy_service = GlobalPolicyIdService.shared()
         created_count = 0
@@ -794,7 +760,10 @@ class RoleBindingService:
             # Get resource info for this scope
             resource_type, resource_id = self._get_resource_for_scope(scope)
             if resource_id is None:
-                logger.warning(f"Could not determine resource for scope {scope} in tenant {self.tenant.org_id}")
+                message = f"Could not determine resource for scope {scope} in tenant {self.tenant.org_id}"
+                if not allow_incomplete:
+                    raise Workspace.DoesNotExist(message)
+                logger.warning(message)
                 continue
 
             for access_type in DefaultAccessType:

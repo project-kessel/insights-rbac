@@ -94,6 +94,7 @@ from tests.v2_util import (
     bootstrap_tenant_for_v2_test,
     get_or_create_test_permission,
     override_scopes,
+    seed_default_binding_roles_for_v2_test,
     seed_v2_role_from_v1,
 )
 
@@ -6699,6 +6700,7 @@ class InternalOptInViewsetTests(BaseInternalViewsetTests):
     def setUp(self):
         super().setUp()
         bootstrap_tenant_for_v2_test(self.tenant)
+        seed_default_binding_roles_for_v2_test()
 
         self.url = self._url_for(self.tenant.org_id)
 

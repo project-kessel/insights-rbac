@@ -69,8 +69,6 @@ class Command(BaseCommand):
                 returncode=1,
             )
 
-        # Incomplete tenants are not errors, but the backfill has not done its job for them and the lazy
-        # creation path cannot be removed (RHCLOUD-50990) until a run leaves none behind.
         if result.incomplete:
             raise CommandError(
                 "Default bindings are still incomplete for tenants with the following "

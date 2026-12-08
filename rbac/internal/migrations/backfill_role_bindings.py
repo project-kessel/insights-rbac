@@ -92,9 +92,7 @@ def backfill_default_role_bindings(
 ) -> BackfillResult:
     """Create the missing default role bindings for every V2 opted-in tenant.
 
-    Tenants that opted in before default bindings were created eagerly on opt-in (RHCLOUD-50167)
-    have no default bindings until something reads them. This walks every opted-in tenant and
-    creates them up front.
+    This walks opted-in tenants and creates any missing default bindings.
 
     Each tenant's bindings are created in their own transaction (``create_default_bindings`` is
     atomic), and a failure for one tenant does not abort the run. The run does give up once
@@ -129,15 +127,13 @@ def backfill_default_role_bindings(
                 result.already_complete += 1
                 successful = True
             else:
-                RoleBindingService(mapping.tenant).create_default_bindings(mapping)
+                RoleBindingService(mapping.tenant).create_default_bindings(mapping, allow_incomplete=True)
 
                 if _default_bindings_complete(mapping):
                     result.tenants_backfilled += 1
                     successful = True
                 else:
-                    # create_default_bindings swallows DefaultGroupNotAvailableError, and skips any scope
-                    # whose resource is missing, so the tenant needs its platform roles seeded (or its
-                    # workspaces created) before a later run can finish the job.
+                    # Missing platform roles or workspaces leave bindings incomplete until a later run.
                     result.incomplete_orgs.append(org_id)
                     logger.warning("Default bindings are still incomplete for tenant %s.", org_id)
         except Exception:

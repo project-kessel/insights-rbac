@@ -114,6 +114,8 @@ V2 endpoints are only registered when `V2_APIS_ENABLED=True`. V2 test classes mu
    from tests.v2_util import bootstrap_tenant_for_v2_test
    bootstrap_tenant_for_v2_test(self.tenant)
    ```
+   For an opted-in tenant, call `opt_in_tenant_for_v2_test(self.tenant)` from `tests.v2_util` after bootstrap.
+   It seeds the platform roles and runs the opt-in service, so queries can return default bindings alongside test-created bindings.
 4. Mock Kessel permission checks (v2 endpoints use Kessel for authz):
    ```python
    self.enterContext(patch(

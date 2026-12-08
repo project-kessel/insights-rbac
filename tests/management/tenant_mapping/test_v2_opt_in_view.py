@@ -32,7 +32,7 @@ from rest_framework import status
 from rest_framework.test import APIClient
 from tests.identity_request import IdentityRequest
 from tests.management.role.test_dual_write import RbacFixture
-from tests.v2_util import bootstrap_tenant_for_v2_test
+from tests.v2_util import bootstrap_tenant_for_v2_test, seed_default_binding_roles_for_v2_test
 
 
 @override_settings(ATOMIC_RETRY_DISABLED=True)
@@ -52,6 +52,7 @@ class OptInViewSetTest(IdentityRequest):
         self.fixture = RbacFixture()
 
         bootstrap_tenant_for_v2_test(self.tenant)
+        seed_default_binding_roles_for_v2_test()
 
     def _debootstrap(self):
         TenantMapping.objects.filter(tenant=self.tenant).delete()

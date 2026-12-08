@@ -12,7 +12,9 @@ from management.inventory_replicator.inventory_replicator import (
 from management.inventory_replicator.noop_replicator import NoopReplicator
 from management.models import Permission, Role
 from management.problem_details import STATUS_PROBLEM_TYPES, ProblemType
+from management.role.definer import _seed_platform_roles
 from management.role.v2_model import SeededRoleV2
+from management.tenant_mapping.v2_activation import set_v2_opt_in_state
 from management.tenant_service import V2TenantBootstrapService
 from management.tenant_service.tenant_service import BootstrappedTenant
 from migration_tool import in_memory_tuples
@@ -85,6 +87,19 @@ def get_or_create_test_permission(permission: str, tenant: Optional[Tenant] = No
         permission_obj.save()
 
     return permission_obj
+
+
+def seed_default_binding_roles_for_v2_test():
+    """Seed the platform roles required for V2 opt-in."""
+    Tenant._public_tenant = None
+    GlobalPolicyIdService.clear_shared()
+    _seed_platform_roles()
+
+
+def opt_in_tenant_for_v2_test(tenant: Tenant):
+    """Opt in a bootstrapped tenant with its default role bindings."""
+    seed_default_binding_roles_for_v2_test()
+    set_v2_opt_in_state(tenant, True)
 
 
 def make_read_tuples_mock(tuples: InMemoryTuples) -> Callable[[str, str, str, str, str], list[dict]]:
