@@ -715,11 +715,7 @@ class RoleBindingServiceTests(IdentityRequest):
         parent_group.delete()
 
     def test_get_role_bindings_works_without_tenant_mapping(self):
-        """Test that role binding queries work when tenant has no TenantMapping.
-
-        This verifies the lazy default binding creation gracefully skips
-        when there's no TenantMapping, allowing existing functionality to work.
-        """
+        """Read existing role bindings for a tenant without a TenantMapping."""
         # Verify no TenantMapping exists for this tenant
         self.assertFalse(TenantMapping.objects.filter(tenant=self.tenant).exists())
 
