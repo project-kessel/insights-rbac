@@ -18,7 +18,6 @@
 
 from django.test import TestCase, override_settings
 from management.group.model import Group
-from management.tenant_mapping.v2_activation import set_v2_opt_in_state
 from management.tenant_mapping.v2_eligibility import (
     OptInEligibleState,
     OptInIneligibleRole,
@@ -26,7 +25,7 @@ from management.tenant_mapping.v2_eligibility import (
     check_v2_eligibility,
 )
 from tests.management.role.test_dual_write import RbacFixture
-from tests.v2_util import bootstrap_tenant_for_v2_test
+from tests.v2_util import bootstrap_tenant_for_v2_test, opt_in_tenant_for_v2_test
 
 from api.models import Tenant
 
@@ -54,7 +53,7 @@ class V2EligibilityTestCase(TestCase):
         # Some tenants will have opted-in while having ineligible roles. We should still say they are eligible to opt in
         # again, since opting in is idempotent.
         self.fixture.new_custom_role("custom", self.fixture.workspace_access(["ineligible:*:*"]), self.tenant)
-        set_v2_opt_in_state(self.tenant, True)
+        opt_in_tenant_for_v2_test(self.tenant)
 
         self.assertIsInstance(check_v2_eligibility(self.tenant), OptInEligibleState)
 

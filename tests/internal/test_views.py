@@ -96,7 +96,7 @@ from kessel.inventory.v1beta2.check_request_pb2 import CheckRequest
 from tests.identity_request import IdentityRequest, TransactionalIdentityRequest
 from tests.management.role.test_dual_write import RbacFixture
 from tests.rbac.test_middleware import EnvironmentVarGuard
-from tests.v2_util import seed_v2_role_from_v1, bootstrap_tenant_for_v2_test
+from tests.v2_util import bootstrap_tenant_for_v2_test, seed_default_binding_roles_for_v2_test, seed_v2_role_from_v1
 
 
 class BaseInternalViewsetTests(IdentityRequest):
@@ -6714,6 +6714,7 @@ class InternalOptInViewsetTests(BaseInternalViewsetTests):
     def setUp(self):
         super().setUp()
         bootstrap_tenant_for_v2_test(self.tenant)
+        seed_default_binding_roles_for_v2_test()
 
         self.url = self._url_for(self.tenant.org_id)
 
