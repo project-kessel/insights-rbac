@@ -21,10 +21,12 @@ import asyncio
 import json
 import sys
 import tempfile
+import threading
 from pathlib import Path
 from unittest.mock import Mock, patch
 
 import grpc
+from kafka.net.selector import NetworkSelector, TaskState
 from kafka.structs import TopicPartition
 
 # Ensure the rbac module can be found when running in different environments
@@ -559,6 +561,44 @@ class RBACKafkaConsumerTests(TestCase):
 
         self.assertEqual(result, mock_consumer_instance)
         mock_kafka_consumer.assert_called_once()
+
+    @patch("core.base_consumer.KafkaConsumer")
+    def test_rebalance_worker_wakes_selector(self, mock_kafka_consumer):
+        """Both worker outcomes wake the selector and resume the parked listener."""
+        selector = NetworkSelector()
+        self.addCleanup(selector.close)
+        mock_kafka_consumer.return_value._net = selector
+        consumer = RBACKafkaConsumer()
+        error = RuntimeError("offset commit failed")
+        partition = TopicPartition(consumer.topic, 0)
+        with (
+            patch.object(consumer, "_start_health_check_thread"),
+            patch.object(consumer, "_update_health_status"),
+            patch.object(consumer, "_on_partitions_assigned") as assigned,
+            patch.object(consumer, "_on_partitions_revoked", side_effect=error) as revoked,
+        ):
+            listener = consumer._initialize_consumer_setup()
+
+        for hook, callback, expected_error in (
+            (listener.on_partitions_assigned, assigned, None),
+            (listener.on_partitions_revoked, revoked, error),
+        ):
+            with self.subTest(hook=hook.__name__):
+                # Start the worker only after the selector has parked the listener on its Future.
+                with patch.object(threading.Thread, "start", autospec=True) as start:
+                    task = selector.call_soon(hook({partition}))
+                    selector.drain()
+                worker = start.call_args.args[0]
+                with patch.object(selector, "wakeup", wraps=selector.wakeup) as wakeup:
+                    worker.start()
+                    worker.join(timeout=5)
+                    self.assertFalse(worker.is_alive())
+                    wakeup.assert_called_once_with()
+                callback.assert_called_once_with([partition])
+                self.assertEqual(task.state, TaskState.WAIT_FUTURE)
+                selector.drain()
+                self.assertTrue(task.is_done)
+                self.assertIs(task.exception, expected_error)
 
     @patch("core.base_consumer.Path")
     def test_update_health_status_healthy(self, mock_path):
@@ -1624,6 +1664,7 @@ class FencingTokenRebalanceTests(TestCase):
         self.consumer.offset_manager = Mock()
 
         self.rebalance_listener = RebalanceListener(
+            selector=self.consumer.consumer._net,
             on_assigned=self.consumer._on_partitions_assigned,
             on_revoked=self.consumer._on_partitions_revoked,
         )

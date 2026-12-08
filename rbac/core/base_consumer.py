@@ -33,6 +33,7 @@ from kafka import AsyncConsumerRebalanceListener, KafkaConsumer, OffsetAndMetada
 from kafka.consumer.fetcher import ConsumerRecord
 from kafka.errors import KafkaError
 from kafka.future import Future as KafkaFuture
+from kafka.net.selector import NetworkSelector
 from prometheus_client import Counter, Gauge, Histogram
 
 logger = logging.getLogger(__name__)
@@ -414,29 +415,32 @@ class RebalanceListener(AsyncConsumerRebalanceListener):
     def __init__(
         self,
         *,
+        selector: NetworkSelector,
         on_assigned: Callable[[list[TopicPartition]], None],
         on_revoked: Callable[[list[TopicPartition]], None],
     ):
         """Initialize the rebalance listener with the provided assignment/revocation callbacks."""
         super().__init__()
+        self._selector = selector
         self._on_assigned = on_assigned
         self._on_revoked = on_revoked
 
     def _run_in_thread(self, fn, *args):
         """Run a blocking function in a daemon thread, returning a KafkaFuture.
 
-        The returned KafkaFuture is compatible with kafka-python's internal
-        event loop, so ``await future`` properly yields control back to the
-        NetworkSelector (keeping heartbeats alive) until the thread completes.
+        Complete the Future on the selector thread. Its callbacks only queue
+        the waiting task, so completing it directly in the worker can leave
+        the selector asleep until its next I/O event or timeout.
         """
         future = KafkaFuture()
 
         def _target():
             try:
                 result = fn(*args)
-                future.success(result)
             except Exception as exc:
-                future.failure(exc)
+                self._selector.call_soon_threadsafe(lambda error=exc: future.failure(error))
+            else:
+                self._selector.call_soon_threadsafe(lambda: future.success(result))
 
         thread = threading.Thread(target=_target, daemon=True)
         thread.start()
@@ -840,7 +844,9 @@ class BaseRBACKafkaConsumer[BatchData](abc.ABC):
 
         # Subscribe to topic with rebalance listener
         rebalance_listener = RebalanceListener(
-            on_assigned=self._on_partitions_assigned, on_revoked=self._on_partitions_revoked
+            selector=self.consumer._net,
+            on_assigned=self._on_partitions_assigned,
+            on_revoked=self._on_partitions_revoked,
         )
         self.consumer.subscribe([self.topic], listener=rebalance_listener)
 

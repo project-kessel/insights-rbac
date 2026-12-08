@@ -99,6 +99,7 @@ Only used for notifications. To send: `producer.send_kafka_message(topic, messag
 `RBACKafkaConsumer` is a standalone process (not part of the Django web server). Key behaviors:
 
 - Manual offset commits (at-least-once delivery), committed every N messages (`CommitConfig.commit_modulo`, default 10).
+- Both the replication and principals consumers run rebalance callbacks in a worker thread. The worker schedules Future completion with `NetworkSelector.call_soon_threadsafe()` so the Kafka I/O thread wakes and resumes the rebalance on success or failure.
 - Fencing via Kessel lock tokens -- acquired on partition assignment, validated on every write.
 - Exponential backoff retry (`RetryConfig`) with jitter. `ValidationError` and `ParseError` are non-retryable.
 - Health checks via file-based probes: `/tmp/kubernetes-liveness`, `/tmp/kubernetes-readiness`.
