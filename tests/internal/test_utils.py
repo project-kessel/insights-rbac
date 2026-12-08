@@ -42,7 +42,7 @@ from management.role.v2_service import RoleV2Service
 from management.role_binding.model import RoleBinding, RoleBindingGroup, RoleBindingPrincipal
 from management.role_binding.service import RoleBindingService, CreateBindingRequest
 from management.tenant_mapping.model import DefaultAccessType, TenantMapping
-from management.tenant_mapping.v2_activation import ensure_v2_write_activated
+from management.tenant_mapping.v2_activation import ensure_v2_write_activated, set_v2_opt_in_state
 from management.tenant_service import V2TenantBootstrapService
 from migration_tool.in_memory_tuples import (
     InMemoryTuples,
@@ -345,18 +345,7 @@ class ReplicateMissingBindingTuplesTest(TestCase):
         dual_write_handler.generate_relations_reset_roles([role])
         dual_write_handler.replicate()
 
-        binding_service = RoleBindingService(tenant=self.tenant)
-
-        # This will create a physical RoleBinding for each of the default access role bindings for the tenant,
-        # despite the tenant still being V1.
-        binding_service.get_role_bindings_by_subject(
-            {
-                "subject_type": "group",
-                "subject_id": str(group.uuid),
-                "resource_type": "workspace",
-                "resource_id": str(self.default_ws.id),
-            }
-        )
+        set_v2_opt_in_state(self.tenant, True)
 
         self.assertEqual(BindingMapping.objects.filter(role=role).count(), 1)
         self.assertEqual(
