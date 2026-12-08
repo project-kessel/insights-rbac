@@ -42,7 +42,6 @@ from management.models import (
 )
 from management.role.v2_model import CustomRoleV2
 from management.role_binding.model import RoleBinding
-from management.tenant_mapping.v2_activation import set_v2_opt_in_state
 from management.tenant_service.v2 import V2TenantBootstrapService
 from migration_tool.in_memory_tuples import (
     InMemoryRelationReplicator,
@@ -58,7 +57,7 @@ from rest_framework.test import APIClient
 from tests.core.test_kafka import copy_call_args
 from tests.identity_request import IdentityRequest
 from tests.util import assert_v1_v2_locally_consistent, assert_v1_v2_tuples_fully_consistent
-from tests.v2_util import bootstrap_tenant_for_v2_test
+from tests.v2_util import bootstrap_tenant_for_v2_test, opt_in_tenant_for_v2_test
 
 from api.models import Tenant
 
@@ -299,6 +298,7 @@ class RoleViewsetTests(IdentityRequest):
         with self.subTest(msg="V2 consistency"):
             assert_v1_v2_locally_consistent(test=self)
 
+        RoleBinding.objects.filter(tenant=self.tenant).delete()
         Group.objects.all().delete()
         Principal.objects.all().delete()
         Role.objects.all().delete()
@@ -378,7 +378,7 @@ class RoleViewsetTests(IdentityRequest):
 
     def test_create_role_blocked_when_workspaces_enabled(self):
         """Test that V1 role create returns 403 when workspaces feature flag is enabled for the org."""
-        set_v2_opt_in_state(self.tenant, True)
+        opt_in_tenant_for_v2_test(self.tenant)
 
         role_name = "BlockedV1Role"
         access_data = [{"permission": "app:*:read", "resourceDefinitions": []}]

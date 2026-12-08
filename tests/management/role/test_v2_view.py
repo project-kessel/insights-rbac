@@ -47,6 +47,7 @@ from tests.v2_util import (
     assert_problem_details_response_with,
     bootstrap_tenant_for_v2_test,
     is_problem_details_response,
+    opt_in_tenant_for_v2_test,
 )
 
 from api.models import Tenant
@@ -77,7 +78,7 @@ class RoleV2RetrieveViewTest(IdentityRequest):
         self.client = APIClient()
 
         bootstrap_tenant_for_v2_test(self.tenant)
-        set_v2_opt_in_state(self.tenant, True)
+        opt_in_tenant_for_v2_test(self.tenant)
 
         self.enterContext(
             patch(
@@ -472,7 +473,7 @@ class RoleV2ViewSetTests(IdentityRequest):
         self.client.credentials(HTTP_X_RH_IDENTITY=self.headers.get("HTTP_X_RH_IDENTITY"))
 
         bootstrap_tenant_for_v2_test(self.tenant)
-        set_v2_opt_in_state(self.tenant, True)
+        opt_in_tenant_for_v2_test(self.tenant)
 
         self.enterContext(
             patch(
@@ -2259,7 +2260,7 @@ class RoleV2ViewSetAtomicWiringTests(IdentityRequest):
         self.client.credentials(HTTP_X_RH_IDENTITY=self.headers.get("HTTP_X_RH_IDENTITY"))
 
         bootstrap_tenant_for_v2_test(self.tenant)
-        set_v2_opt_in_state(self.tenant, True)
+        opt_in_tenant_for_v2_test(self.tenant)
 
         self.enterContext(
             patch(
