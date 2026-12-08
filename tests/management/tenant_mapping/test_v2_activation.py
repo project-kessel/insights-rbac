@@ -42,6 +42,7 @@ from management.tenant_mapping.v2_activation import (
     set_v2_opt_in_state,
 )
 from management.tenant_service.v2 import TenantNotBootstrappedError
+from management.workspace.model import Workspace
 from tests.identity_request import IdentityRequest
 from tests.management.role.test_dual_write import RbacFixture
 from tests.v2_util import seed_default_binding_roles_for_v2_test
@@ -328,9 +329,12 @@ class V2OptInDefaultBindingsTests(IdentityRequest):
             return get_resource_for_scope(scope)
 
         with patch.object(RoleBindingService, "_get_resource_for_scope", side_effect=resolve_resource):
-            with self.assertRaisesRegex(RuntimeError, "Could not determine resource"):
+            # create_default_bindings() wraps the lookup failure with tenant context.
+            with self.assertRaisesRegex(RuntimeError, "Failed to create default bindings") as raised:
                 set_v2_opt_in_state(self.tenant, True)
 
+        self.assertIsInstance(raised.exception.__cause__, Workspace.DoesNotExist)
+        self.assertIn("Could not determine resource", str(raised.exception.__cause__))
         self.mapping.refresh_from_db()
         self.assertIsNone(self.mapping.v2_opted_in_at)
         self.assertEqual(self._count_default_bindings(DefaultAccessType.ADMIN), 0)
