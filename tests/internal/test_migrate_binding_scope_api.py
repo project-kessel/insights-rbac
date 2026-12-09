@@ -27,7 +27,7 @@ from management.group.platform import GlobalPolicyIdService
 from management.inventory_replicator.inventory_replicator import ReplicationEventType
 from management.inventory_replicator.outbox_replicator import OutboxReplicator
 from management.models import Access, BindingMapping, Permission, Workspace
-from management.permission.scope_service import ImplicitResourceService, Scope
+from management.permission.scope_service import ConfiguredImplicitResourceService, Scope
 from management.policy.model import Policy
 from management.role.definer import seed_permissions, seed_roles
 from management.role.model import ResourceDefinition, Role
@@ -272,7 +272,7 @@ class BindingScopeMigrationTupleVerificationTest(TestCase):
         final_binding = bindings_after.first()
 
         # Verify scope logic worked correctly (create fresh service with current settings)
-        service = ImplicitResourceService.from_settings()
+        service = ConfiguredImplicitResourceService.from_settings()
         actual_scopes = service.binding_scopes_for_role(role)
 
         # Verify scope was correctly determined as ROOT
@@ -1194,7 +1194,7 @@ class ComprehensiveBootstrapMigrationTest(DualWriteTestCase):
 
         # Step 7: Verify all bindings are at correct scope and have correct tuples
         # This is the key test - after migration, every binding should match its role's scope
-        service = ImplicitResourceService.from_settings()
+        service = ConfiguredImplicitResourceService.from_settings()
 
         for binding in BindingMapping.objects.all():
             expected_scopes = set(service.binding_scopes_for_role(binding.role))

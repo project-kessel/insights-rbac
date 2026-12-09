@@ -24,6 +24,7 @@ from typing import Tuple
 from django.test import TestCase, override_settings
 from management.models import Permission, Role
 from management.permission.scope_service import (
+    ConfiguredImplicitResourceService,
     ImplicitResourceService,
     PermissionScopeCache,
     Scope,
@@ -43,50 +44,50 @@ DEFAULT_APPS = [
 
 class ConstructTest(TestCase):
     def test_construct_invalid_permission(self):
-        """Test that ImplicitResourceService cannot be constructed with invalid permissions."""
+        """Test that ConfiguredImplicitResourceService cannot be constructed with invalid permissions."""
         for permission in INVALID_PERMISSIONS_V1:
             with self.subTest(permission=permission):
                 self.assertRaises(
                     ValueError,
-                    ImplicitResourceService,
+                    ConfiguredImplicitResourceService,
                     root_scope_permissions=[permission],
                     tenant_scope_permissions=[],
                 )
 
                 self.assertRaises(
                     ValueError,
-                    ImplicitResourceService,
+                    ConfiguredImplicitResourceService,
                     root_scope_permissions=["valid_app:resource:verb", permission],
                     tenant_scope_permissions=[],
                 )
 
                 self.assertRaises(
                     ValueError,
-                    ImplicitResourceService,
+                    ConfiguredImplicitResourceService,
                     root_scope_permissions=[],
                     tenant_scope_permissions=["valid_app:resource:verb", permission],
                 )
 
                 self.assertRaises(
                     ValueError,
-                    ImplicitResourceService,
+                    ConfiguredImplicitResourceService,
                     root_scope_permissions=[],
                     tenant_scope_permissions=[],
                     default_scope_permissions=["valid_app:resource:verb", permission],
                 )
 
     def test_construct_conflict(self):
-        """Test that ImplicitResourceService cannot be constructed with conflicting assignments."""
+        """Test that ConfiguredImplicitResourceService cannot be constructed with conflicting assignments."""
         self.assertRaises(
             ValueError,
-            ImplicitResourceService,
+            ConfiguredImplicitResourceService,
             root_scope_permissions=["app:resource:verb"],
             tenant_scope_permissions=["app:resource:verb"],
         )
 
         self.assertRaises(
             ValueError,
-            ImplicitResourceService,
+            ConfiguredImplicitResourceService,
             root_scope_permissions=["app:resource:verb"],
             tenant_scope_permissions=[],
             default_scope_permissions=["app:resource:verb"],
@@ -94,19 +95,19 @@ class ConstructTest(TestCase):
 
         self.assertRaises(
             ValueError,
-            ImplicitResourceService,
+            ConfiguredImplicitResourceService,
             root_scope_permissions=[],
             tenant_scope_permissions=["app:resource:verb"],
             default_scope_permissions=["app:resource:verb"],
         )
 
     def test_construct_all_scope_invalid_permission(self):
-        """Test that ImplicitResourceService rejects invalid all_scope_permissions."""
+        """Test that ConfiguredImplicitResourceService rejects invalid all_scope_permissions."""
         for permission in INVALID_PERMISSIONS_V1:
             with self.subTest(permission=permission):
                 self.assertRaises(
                     ValueError,
-                    ImplicitResourceService,
+                    ConfiguredImplicitResourceService,
                     root_scope_permissions=[],
                     tenant_scope_permissions=[],
                     all_scope_permissions=["valid_app:resource:verb", permission],
@@ -116,7 +117,7 @@ class ConstructTest(TestCase):
         """Test that a permission in ALL scope conflicts with the same permission in other scopes."""
         self.assertRaises(
             ValueError,
-            ImplicitResourceService,
+            ConfiguredImplicitResourceService,
             root_scope_permissions=["app:resource:verb"],
             tenant_scope_permissions=[],
             all_scope_permissions=["app:resource:verb"],
@@ -124,7 +125,7 @@ class ConstructTest(TestCase):
 
         self.assertRaises(
             ValueError,
-            ImplicitResourceService,
+            ConfiguredImplicitResourceService,
             root_scope_permissions=[],
             tenant_scope_permissions=["app:resource:verb"],
             all_scope_permissions=["app:resource:verb"],
@@ -132,7 +133,7 @@ class ConstructTest(TestCase):
 
         self.assertRaises(
             ValueError,
-            ImplicitResourceService,
+            ConfiguredImplicitResourceService,
             root_scope_permissions=[],
             tenant_scope_permissions=[],
             default_scope_permissions=["app:resource:verb"],
@@ -141,7 +142,7 @@ class ConstructTest(TestCase):
 
     def test_construct_all_scope_duplicate_same_scope(self):
         """Test that duplicate permissions within ALL scope are silently accepted."""
-        service = ImplicitResourceService(
+        service = ConfiguredImplicitResourceService(
             root_scope_permissions=[],
             tenant_scope_permissions=[],
             all_scope_permissions=["app:resource:verb", "app:resource:verb"],
@@ -170,7 +171,7 @@ class PermissionScopeTest(TestCase):
 
     def test_empty_settings_default(self):
         """Test that empty scope lists result in all permissions being assigned to the default workspace."""
-        service = ImplicitResourceService(
+        service = ConfiguredImplicitResourceService(
             root_scope_permissions=[],
             tenant_scope_permissions=[],
         )
@@ -181,7 +182,7 @@ class PermissionScopeTest(TestCase):
 
     def test_construct_repeat(self):
         """Test that construction rejects invalid permissions."""
-        service = ImplicitResourceService(
+        service = ConfiguredImplicitResourceService(
             root_scope_permissions=["app:resource:verb", "app:resource:verb"],
             tenant_scope_permissions=["other_app:other_resource:other_verb", "other_app:other_resource:other_verb"],
         )
@@ -191,36 +192,38 @@ class PermissionScopeTest(TestCase):
 
     def test_single_query_invalid_permission(self):
         """Test that all_scopes_for_permission rejects invalid permissions."""
-        service = ImplicitResourceService(root_scope_permissions=[], tenant_scope_permissions=[])
+        service = ConfiguredImplicitResourceService(root_scope_permissions=[], tenant_scope_permissions=[])
 
         for permission in INVALID_PERMISSIONS_V1:
             with self.subTest(permission=permission):
                 self.assertRaises(ValueError, service.all_scopes_for_permission, permission)
 
     def test_direct_match(self):
-        service = ImplicitResourceService(root_scope_permissions=["root:resource:verb"])
+        service = ConfiguredImplicitResourceService(root_scope_permissions=["root:resource:verb"])
         self._assert_scopes({Scope.ROOT}, service, "root:resource:verb")
 
     def test_direct_wildcard_match(self):
-        service = ImplicitResourceService(root_scope_permissions=["root:resource:*"])
+        service = ConfiguredImplicitResourceService(root_scope_permissions=["root:resource:*"])
         self._assert_scopes({Scope.ROOT}, service, "root:resource:*")
 
     def test_subsumed_match(self):
-        service = ImplicitResourceService(root_scope_permissions=["root:*:*"])
+        service = ConfiguredImplicitResourceService(root_scope_permissions=["root:*:*"])
 
         self._assert_scopes({Scope.ROOT}, service, "root:resource:verb")
         self._assert_scopes({Scope.ROOT}, service, "root:resource:*")
         self._assert_scopes({Scope.ROOT}, service, "root:*:verb")
 
     def test_no_match_default(self):
-        service = ImplicitResourceService(root_scope_permissions=["root:*:*"], tenant_scope_permissions=["tenant:*:*"])
+        service = ConfiguredImplicitResourceService(
+            root_scope_permissions=["root:*:*"], tenant_scope_permissions=["tenant:*:*"]
+        )
 
         for app in DEFAULT_APPS:
             self._assert_app_default(service, app)
 
     def test_match_exact_full_wildcard(self):
         """Test that an exact match takes precedence over a full wildcard."""
-        service = ImplicitResourceService(
+        service = ConfiguredImplicitResourceService(
             root_scope_permissions=[
                 "app:resource:verb",
             ],
@@ -234,7 +237,7 @@ class PermissionScopeTest(TestCase):
 
     def test_match_resource_verb_wildcard(self):
         """Test that resource and verb wildcards have the correct priority."""
-        service = ImplicitResourceService(
+        service = ConfiguredImplicitResourceService(
             root_scope_permissions=[
                 "app:resource:*",
                 "app:override_resource:verb",
@@ -254,7 +257,7 @@ class PermissionScopeTest(TestCase):
 
     def test_mixed_wildcards(self):
         """Test that multiple overlapping wildcards are handled correctly."""
-        service = ImplicitResourceService(
+        service = ConfiguredImplicitResourceService(
             root_scope_permissions=[
                 "app:resource:*",
                 "app:*:verb",
@@ -277,7 +280,7 @@ class PermissionScopeTest(TestCase):
         self._assert_scopes(Scope.ROOT, service, "app:other_resource:verb")
 
     def test_direct_subsumption(self):
-        service = ImplicitResourceService(
+        service = ConfiguredImplicitResourceService(
             tenant_scope_permissions=["app:*:*"],
             root_scope_permissions=["app:resource:*"],
         )
@@ -285,7 +288,7 @@ class PermissionScopeTest(TestCase):
         self._assert_scopes({Scope.TENANT, Scope.ROOT}, service, "app:*:*")
 
     def test_multiple_subsumption(self):
-        service = ImplicitResourceService(
+        service = ConfiguredImplicitResourceService(
             tenant_scope_permissions=["app:*:*"],
             root_scope_permissions=["app:resource:*"],
             default_scope_permissions=["app:other_resource:*"],
@@ -295,7 +298,7 @@ class PermissionScopeTest(TestCase):
 
     def test_specific_root_vs_broad_all(self):
         """Specific ROOT wildcard takes precedence over broad ALL wildcard."""
-        service = ImplicitResourceService(
+        service = ConfiguredImplicitResourceService(
             root_scope_permissions=["advisor:recommendation:*"],
             tenant_scope_permissions=[],
             all_scope_permissions=["advisor:*:*"],
@@ -306,7 +309,7 @@ class PermissionScopeTest(TestCase):
 
     def test_specific_default_vs_broad_all(self):
         """Specific DEFAULT wildcard takes precedence over broad ALL wildcard."""
-        service = ImplicitResourceService(
+        service = ConfiguredImplicitResourceService(
             root_scope_permissions=[],
             tenant_scope_permissions=[],
             default_scope_permissions=["rbac:role_binding:*"],
@@ -318,7 +321,7 @@ class PermissionScopeTest(TestCase):
 
     def test_broad_all_with_multiple_specific_scopes(self):
         """Multiple specific scope patterns all take precedence over broad ALL."""
-        service = ImplicitResourceService(
+        service = ConfiguredImplicitResourceService(
             root_scope_permissions=["app:root_res:*"],
             tenant_scope_permissions=["app:tenant_res:*"],
             default_scope_permissions=["app:default_res:*"],
@@ -332,7 +335,7 @@ class PermissionScopeTest(TestCase):
 
     def test_all_scopes_for_broad_all_wildcard(self):
         """all_scopes_for_permission on broad ALL wildcard includes subsumed scopes."""
-        service = ImplicitResourceService(
+        service = ConfiguredImplicitResourceService(
             root_scope_permissions=[],
             tenant_scope_permissions=["rbac:group:*"],
             all_scope_permissions=["rbac:*:*"],
@@ -344,7 +347,7 @@ class PermissionScopeTest(TestCase):
         """split_permissions_by_binding_scope handles overlapping ALL + TENANT patterns."""
         from management.permission.scope_service import split_permissions_by_binding_scope
 
-        service = ImplicitResourceService(
+        service = ConfiguredImplicitResourceService(
             root_scope_permissions=[],
             tenant_scope_permissions=["rbac:group:*"],
             all_scope_permissions=["rbac:*:*"],
@@ -364,13 +367,13 @@ class SettingsTest(TestCase):
         for setting in invalid_settings:
             with self.subTest(setting=setting):
                 with override_settings(ROOT_SCOPE_PERMISSIONS=setting):
-                    self.assertRaises(ValueError, ImplicitResourceService.from_settings)
+                    self.assertRaises(ValueError, ConfiguredImplicitResourceService.from_settings)
 
                 with override_settings(TENANT_SCOPE_PERMISSIONS=setting):
-                    self.assertRaises(ValueError, ImplicitResourceService.from_settings)
+                    self.assertRaises(ValueError, ConfiguredImplicitResourceService.from_settings)
 
                 with override_settings(DEFAULT_SCOPE_PERMISSIONS=setting):
-                    self.assertRaises(ValueError, ImplicitResourceService.from_settings)
+                    self.assertRaises(ValueError, ConfiguredImplicitResourceService.from_settings)
 
     def test_empty(self):
         """Test that blank settings are correctly parsed as no permissions."""
@@ -390,7 +393,7 @@ class SettingsTest(TestCase):
                     TENANT_SCOPE_PERMISSIONS=setting,
                     DEFAULT_SCOPE_PERMISSIONS=setting,
                 ):
-                    service = ImplicitResourceService.from_settings()
+                    service = ConfiguredImplicitResourceService.from_settings()
 
                     self.assertEqual(
                         {Scope.DEFAULT},
@@ -403,7 +406,7 @@ class SettingsTest(TestCase):
             ROOT_SCOPE_PERMISSIONS="\t  root_app:resource:verb,  root_app:resource:other_verb\n",
             TENANT_SCOPE_PERMISSIONS="\n\ntenant_app:resource:verb \r",
         ):
-            service = ImplicitResourceService.from_settings()
+            service = ConfiguredImplicitResourceService.from_settings()
 
             self.assertEqual(
                 {Scope.ROOT},
@@ -427,12 +430,12 @@ class SettingsTest(TestCase):
             TENANT_SCOPE_PERMISSIONS="",
             DEFAULT_SCOPE_PERMISSIONS="\n  rbac:role_binding:*  \t",
         ):
-            service = ImplicitResourceService.from_settings()
+            service = ConfiguredImplicitResourceService.from_settings()
             self.assertEqual({Scope.DEFAULT}, service.all_scopes_for_permission("rbac:role_binding:read"))
 
     def test_rbac_tenant_wildcard_role_binding_default_workspace(self):
         """Broad rbac tenant scope with a more specific default-workspace exception (explicit service)."""
-        service = ImplicitResourceService(
+        service = ConfiguredImplicitResourceService(
             root_scope_permissions=[],
             tenant_scope_permissions=["rbac:*:*"],
             default_scope_permissions=["rbac:role_binding:*"],
@@ -450,7 +453,7 @@ class SettingsTest(TestCase):
             TENANT_SCOPE_PERMISSIONS="rbac:*:*",
             DEFAULT_SCOPE_PERMISSIONS="rbac:role_binding:*",
         ):
-            service = ImplicitResourceService.from_settings()
+            service = ConfiguredImplicitResourceService.from_settings()
 
             self.assertEqual({Scope.DEFAULT}, service.all_scopes_for_permission("rbac:role_binding:read"))
             self.assertEqual({Scope.TENANT}, service.all_scopes_for_permission("rbac:group:read"))
@@ -461,7 +464,7 @@ class SettingsTest(TestCase):
             ROOT_SCOPE_PERMISSIONS="root_app:*:*",
             TENANT_SCOPE_PERMISSIONS="tenant_app:*:*",
         ):
-            service = ImplicitResourceService.from_settings()
+            service = ConfiguredImplicitResourceService.from_settings()
 
             self.assertEqual(
                 {Scope.ROOT},
@@ -485,7 +488,7 @@ class RoleTests(TestCase):
     tenant_permission: Permission
 
     def setUp(self):
-        self.service = ImplicitResourceService(
+        self.service = ConfiguredImplicitResourceService(
             root_scope_permissions=["root:*:*"],
             tenant_scope_permissions=["tenant:*:*"],
         )
@@ -552,21 +555,21 @@ class ExplicitlyScopedTest(TestCase):
     """Tests for ImplicitResourceService.is_explicitly_scoped."""
 
     def test_root_permission_is_explicitly_scoped(self):
-        service = ImplicitResourceService(
+        service = ConfiguredImplicitResourceService(
             root_scope_permissions=["root_app:*:*"],
             tenant_scope_permissions=[],
         )
         self.assertTrue(service.is_explicitly_scoped("root_app:resource:verb"))
 
     def test_tenant_permission_is_explicitly_scoped(self):
-        service = ImplicitResourceService(
+        service = ConfiguredImplicitResourceService(
             root_scope_permissions=[],
             tenant_scope_permissions=["tenant_app:*:*"],
         )
         self.assertTrue(service.is_explicitly_scoped("tenant_app:resource:verb"))
 
     def test_default_permission_is_explicitly_scoped(self):
-        service = ImplicitResourceService(
+        service = ConfiguredImplicitResourceService(
             root_scope_permissions=[],
             tenant_scope_permissions=["rbac:*:*"],
             default_scope_permissions=["rbac:role_binding:*"],
@@ -574,14 +577,14 @@ class ExplicitlyScopedTest(TestCase):
         self.assertTrue(service.is_explicitly_scoped("rbac:role_binding:read"))
 
     def test_fallback_default_is_not_explicitly_scoped(self):
-        service = ImplicitResourceService(
+        service = ConfiguredImplicitResourceService(
             root_scope_permissions=["root_app:*:*"],
             tenant_scope_permissions=[],
         )
         self.assertFalse(service.is_explicitly_scoped("unrelated:resource:verb"))
 
     def test_exact_match_is_explicitly_scoped(self):
-        service = ImplicitResourceService(
+        service = ConfiguredImplicitResourceService(
             root_scope_permissions=["app:resource:verb"],
             tenant_scope_permissions=[],
         )
@@ -590,7 +593,7 @@ class ExplicitlyScopedTest(TestCase):
         self.assertFalse(service.is_explicitly_scoped("app:other:verb"))
 
     def test_wildcard_match_is_explicitly_scoped(self):
-        service = ImplicitResourceService(
+        service = ConfiguredImplicitResourceService(
             root_scope_permissions=["app:resource:*"],
             tenant_scope_permissions=[],
         )
@@ -599,14 +602,14 @@ class ExplicitlyScopedTest(TestCase):
         self.assertFalse(service.is_explicitly_scoped("app:other:read"))
 
     def test_empty_service_nothing_is_explicitly_scoped(self):
-        service = ImplicitResourceService(
+        service = ConfiguredImplicitResourceService(
             root_scope_permissions=[],
             tenant_scope_permissions=[],
         )
         self.assertFalse(service.is_explicitly_scoped("any:resource:verb"))
 
     def test_invalid_permission_raises_value_error(self):
-        service = ImplicitResourceService(root_scope_permissions=[], tenant_scope_permissions=[])
+        service = ConfiguredImplicitResourceService(root_scope_permissions=[], tenant_scope_permissions=[])
         for permission in INVALID_PERMISSIONS_V1:
             with self.subTest(permission=permission):
                 self.assertRaises(ValueError, service.is_explicitly_scoped, permission)
@@ -623,7 +626,7 @@ class PermissionScopeCacheExplicitDefaultTest(TestCase):
         perm_rb = get_or_create_test_permission("rbac:role_binding:read")
         perm_ws = get_or_create_test_permission("other:resource:read")
 
-        service = ImplicitResourceService(
+        service = ConfiguredImplicitResourceService(
             root_scope_permissions=[],
             tenant_scope_permissions=["rbac:*:*"],
             default_scope_permissions=["rbac:role_binding:*"],
@@ -637,7 +640,7 @@ class PermissionScopeCacheExplicitDefaultTest(TestCase):
         """With no default_scope_permissions, explicit_default_ids should be empty."""
         get_or_create_test_permission("app:resource:read")
 
-        service = ImplicitResourceService(
+        service = ConfiguredImplicitResourceService(
             root_scope_permissions=[],
             tenant_scope_permissions=[],
         )
@@ -650,7 +653,7 @@ class PermissionScopeCacheExplicitDefaultTest(TestCase):
         root_perm = get_or_create_test_permission("root_app:resource:read")
         tenant_perm = get_or_create_test_permission("tenant_app:resource:read")
 
-        service = ImplicitResourceService(
+        service = ConfiguredImplicitResourceService(
             root_scope_permissions=["root_app:*:*"],
             tenant_scope_permissions=["tenant_app:*:*"],
         )
@@ -663,7 +666,7 @@ class PermissionScopeCacheExplicitDefaultTest(TestCase):
         """invalidate() should clear explicit_default_ids so they are rebuilt on next access."""
         get_or_create_test_permission("rbac:role_binding:read")
 
-        service = ImplicitResourceService(
+        service = ConfiguredImplicitResourceService(
             root_scope_permissions=[],
             tenant_scope_permissions=["rbac:*:*"],
             default_scope_permissions=["rbac:role_binding:*"],
@@ -694,7 +697,7 @@ class SplitPermissionsTest(TestCase):
     """Tests for split_permissions_by_binding_scope and binding_scopes_for_permissions."""
 
     def setUp(self):
-        self.service = ImplicitResourceService(
+        self.service = ConfiguredImplicitResourceService(
             root_scope_permissions=["advisor:*:*", "patch:*:*"],
             tenant_scope_permissions=["rbac:*:*", "subscriptions:*:*"],
             default_scope_permissions=["subscriptions:reports:*", "subscriptions:manifests:*"],
@@ -779,7 +782,7 @@ class SplitPermissionsTest(TestCase):
         """rbac:*:* subsumes rbac:role_binding:* in DEFAULT → duplicated to both scopes."""
         from management.permission.scope_service import split_permissions_by_binding_scope
 
-        svc = ImplicitResourceService(
+        svc = ConfiguredImplicitResourceService(
             root_scope_permissions=["advisor:*:*"],
             tenant_scope_permissions=["rbac:*:*", "subscriptions:*:*"],
             default_scope_permissions=["rbac:role_binding:*", "subscriptions:reports:*"],
@@ -864,7 +867,7 @@ class SplitPermissionsTest(TestCase):
         """rbac:*:* spans TENANT+DEFAULT when rbac:role_binding:* is in DEFAULT_SCOPE."""
         from management.permission.scope_service import binding_scopes_for_permissions
 
-        svc = ImplicitResourceService(
+        svc = ConfiguredImplicitResourceService(
             root_scope_permissions=["advisor:*:*"],
             tenant_scope_permissions=["rbac:*:*", "subscriptions:*:*"],
             default_scope_permissions=["rbac:role_binding:*", "subscriptions:reports:*"],
@@ -885,7 +888,7 @@ class AllScopeTest(TestCase):
 
     def test_all_scope_permission_resolves(self):
         """Permissions in ALL scope resolve to Scope.ALL."""
-        service = ImplicitResourceService(
+        service = ConfiguredImplicitResourceService(
             root_scope_permissions=[],
             tenant_scope_permissions=[],
             all_scope_permissions=["rbac:role_binding:*"],
@@ -896,7 +899,7 @@ class AllScopeTest(TestCase):
 
     def test_all_scope_with_other_scopes(self):
         """ALL scope permissions coexist with other scope classifications."""
-        service = ImplicitResourceService(
+        service = ConfiguredImplicitResourceService(
             root_scope_permissions=["advisor:*:*"],
             tenant_scope_permissions=["rbac:*:*"],
             all_scope_permissions=["rbac:role_binding:*"],
@@ -908,7 +911,7 @@ class AllScopeTest(TestCase):
 
     def test_all_scope_wildcard(self):
         """ALL scope supports wildcard patterns."""
-        service = ImplicitResourceService(
+        service = ConfiguredImplicitResourceService(
             root_scope_permissions=[],
             tenant_scope_permissions=[],
             all_scope_permissions=["myapp:*:*"],
@@ -918,7 +921,7 @@ class AllScopeTest(TestCase):
 
     def test_all_scope_is_explicitly_scoped(self):
         """Permissions matching ALL scope entries are explicitly scoped."""
-        service = ImplicitResourceService(
+        service = ConfiguredImplicitResourceService(
             root_scope_permissions=[],
             tenant_scope_permissions=[],
             all_scope_permissions=["rbac:role_binding:*"],
@@ -928,7 +931,7 @@ class AllScopeTest(TestCase):
 
     def test_all_scope_empty_list(self):
         """Empty all_scope_permissions has no effect."""
-        service = ImplicitResourceService(
+        service = ConfiguredImplicitResourceService(
             root_scope_permissions=["root:*:*"],
             tenant_scope_permissions=["tenant:*:*"],
             all_scope_permissions=[],
@@ -939,7 +942,7 @@ class AllScopeTest(TestCase):
 
     def test_all_scope_none_parameter(self):
         """Omitting all_scope_permissions (None default) works like empty."""
-        service = ImplicitResourceService(
+        service = ConfiguredImplicitResourceService(
             root_scope_permissions=[],
             tenant_scope_permissions=[],
         )
@@ -950,7 +953,7 @@ class AllScopeSplitTest(TestCase):
     """Tests for split_permissions_by_binding_scope and binding_scopes_for_permissions with ALL scope."""
 
     def setUp(self):
-        self.service = ImplicitResourceService(
+        self.service = ConfiguredImplicitResourceService(
             root_scope_permissions=["advisor:*:*"],
             tenant_scope_permissions=["rbac:*:*"],
             all_scope_permissions=["rbac:role_binding:*"],
@@ -965,7 +968,7 @@ class AllScopeSplitTest(TestCase):
         """
         from management.permission.scope_service import split_permissions_by_binding_scope
 
-        svc = ImplicitResourceService(
+        svc = ConfiguredImplicitResourceService(
             root_scope_permissions=[],
             tenant_scope_permissions=[],
             all_scope_permissions=["rbac:role_binding:*"],
@@ -1016,7 +1019,7 @@ class AllScopeSplitTest(TestCase):
         """binding_scopes_for_permissions with ALL-only perms returns DEFAULT."""
         from management.permission.scope_service import binding_scopes_for_permissions
 
-        svc = ImplicitResourceService(
+        svc = ConfiguredImplicitResourceService(
             root_scope_permissions=[],
             tenant_scope_permissions=[],
             all_scope_permissions=["rbac:role_binding:*"],
@@ -1043,7 +1046,7 @@ class AllScopeSettingsTest(TestCase):
             DEFAULT_SCOPE_PERMISSIONS="",
             ALL_SCOPE_PERMISSIONS="rbac:role_binding:*",
         ):
-            service = ImplicitResourceService.from_settings()
+            service = ConfiguredImplicitResourceService.from_settings()
             self.assertEqual({Scope.ALL}, service.all_scopes_for_permission("rbac:role_binding:read"))
             self.assertEqual({Scope.TENANT}, service.all_scopes_for_permission("rbac:group:read"))
 
@@ -1058,7 +1061,7 @@ class AllScopeSettingsTest(TestCase):
                     DEFAULT_SCOPE_PERMISSIONS="",
                     ALL_SCOPE_PERMISSIONS=setting,
                 ):
-                    service = ImplicitResourceService.from_settings()
+                    service = ConfiguredImplicitResourceService.from_settings()
                     self.assertEqual({Scope.DEFAULT}, service.all_scopes_for_permission("any:resource:verb"))
 
     def test_all_scope_whitespace_trimmed(self):
@@ -1069,7 +1072,7 @@ class AllScopeSettingsTest(TestCase):
             DEFAULT_SCOPE_PERMISSIONS="",
             ALL_SCOPE_PERMISSIONS="  rbac:role_binding:* , app:resource:verb  ",
         ):
-            service = ImplicitResourceService.from_settings()
+            service = ConfiguredImplicitResourceService.from_settings()
             self.assertEqual({Scope.ALL}, service.all_scopes_for_permission("rbac:role_binding:read"))
             self.assertEqual({Scope.ALL}, service.all_scopes_for_permission("app:resource:verb"))
 
@@ -1079,4 +1082,4 @@ class AllScopeSettingsTest(TestCase):
         for setting in invalid_settings:
             with self.subTest(setting=setting):
                 with override_settings(ALL_SCOPE_PERMISSIONS=setting):
-                    self.assertRaises(ValueError, ImplicitResourceService.from_settings)
+                    self.assertRaises(ValueError, ConfiguredImplicitResourceService.from_settings)

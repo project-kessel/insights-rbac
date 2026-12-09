@@ -24,7 +24,7 @@ from uuid import UUID, uuid4
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from management.models import Group, Permission, Policy, Principal, Role
-from management.permission.scope_service import ImplicitResourceService
+from management.permission.scope_service import ConfiguredImplicitResourceService
 from management.role.definer import _seed_v2_role_from_v1
 from management.role.model import ExtRoleRelation, ExtTenant
 from management.role.v2_model import RoleV2
@@ -154,7 +154,12 @@ class OCMV2RolesTests(IdentityRequest):
             with self.subTest(name=definition["name"]):
                 v1 = Role.objects.create(name=definition["name"], tenant=self.public, system=True)
                 role = _seed_v2_role_from_v1(
-                    v1, v1.display_name, definition["description"], self.public, {}, ImplicitResourceService([], [])
+                    v1,
+                    v1.display_name,
+                    definition["description"],
+                    self.public,
+                    {},
+                    ConfiguredImplicitResourceService([], []),
                 )
                 self.bind(role)
                 response = self.get_roles(query="?role_name=" + definition["name"])
@@ -172,7 +177,7 @@ class OCMV2RolesTests(IdentityRequest):
         for name, display_name in names:
             v1 = Role.objects.create(name=name, display_name=display_name, tenant=self.public, system=True)
             role = _seed_v2_role_from_v1(
-                v1, display_name, "OCM role", self.public, {}, ImplicitResourceService([], [])
+                v1, display_name, "OCM role", self.public, {}, ConfiguredImplicitResourceService([], [])
             )
             self.bind(role)
             response = self.get_roles(query="?role_name=" + name)

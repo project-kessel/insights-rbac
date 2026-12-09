@@ -25,7 +25,7 @@ from django.db.models import F
 from feature_flags import FEATURE_FLAGS
 from management.models import BindingMapping, Workspace
 from management.permission.model import Permission
-from management.permission.scope_service import ImplicitResourceService, Scope
+from management.permission.scope_service import ConfiguredImplicitResourceService, Scope
 from management.role.model import Role
 from management.role.v2_model import CustomRoleV2, RoleV2
 from management.role_binding.model import RoleBinding, RoleBindingGroup
@@ -172,7 +172,7 @@ def v1_role_to_v2_bindings(
         get_workspace_ids_from_resource_definition,
     )
 
-    _scope_service = ImplicitResourceService.from_settings()
+    _scope_service = ConfiguredImplicitResourceService.from_settings()
 
     is_ocm_role = (v1_role.external_tenant_name() or "").lower() == "ocm"
     _default_ws_id: Optional[str] = None

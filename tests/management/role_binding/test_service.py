@@ -25,7 +25,11 @@ from management.exceptions import InvalidFieldError, NotFoundError, RequiredFiel
 from management.inventory_replicator.inventory_replicator import InventoryReplicator, ReplicationEventType
 from management.inventory_replicator.outbox_replicator import OutboxReplicator
 from management.models import Group, Permission, Principal, Role, Workspace
-from management.permission.scope_service import ImplicitResourceService, PermissionScopeCache
+from management.permission.scope_service import (
+    ConfiguredImplicitResourceService,
+    ImplicitResourceService,
+    PermissionScopeCache,
+)
 from management.principal.model import Principal as PrincipalModel
 from management.role.v2_model import PlatformRoleV2, RoleV2, SeededRoleV2
 from management.role.v2_service import RoleV2Service
@@ -2629,9 +2633,7 @@ class UpdateRoleBindingsForSubjectTests(_ReplicationAssertionsMixin, IdentityReq
 
     def test_update_rejects_tenant_scoped_role_on_workspace(self):
         """Binding a tenant-scoped role to a workspace should fail."""
-        from management.permission.scope_service import ImplicitResourceService
-
-        scope_service = ImplicitResourceService(
+        scope_service = ConfiguredImplicitResourceService(
             tenant_scope_permissions=["tenant_app:*:*"],
             root_scope_permissions=[],
         )
@@ -2653,9 +2655,7 @@ class UpdateRoleBindingsForSubjectTests(_ReplicationAssertionsMixin, IdentityReq
 
     def test_update_rejects_default_scoped_role_on_root_workspace(self):
         """Binding a default-scoped role to the root workspace should fail."""
-        from management.permission.scope_service import ImplicitResourceService
-
-        scope_service = ImplicitResourceService(
+        scope_service = ConfiguredImplicitResourceService(
             tenant_scope_permissions=[],
             root_scope_permissions=["root_app:*:*"],
         )
@@ -2673,9 +2673,7 @@ class UpdateRoleBindingsForSubjectTests(_ReplicationAssertionsMixin, IdentityReq
 
     def test_update_rejects_default_scoped_role_on_tenant(self):
         """Binding a default-scoped role to a tenant resource should fail."""
-        from management.permission.scope_service import ImplicitResourceService
-
-        scope_service = ImplicitResourceService(
+        scope_service = ConfiguredImplicitResourceService(
             tenant_scope_permissions=["tenant_app:*:*"],
             root_scope_permissions=[],
         )
@@ -2693,9 +2691,7 @@ class UpdateRoleBindingsForSubjectTests(_ReplicationAssertionsMixin, IdentityReq
 
     def test_update_allows_correctly_scoped_role_on_root_workspace(self):
         """A root-scoped role should be accepted on the root workspace."""
-        from management.permission.scope_service import ImplicitResourceService
-
-        scope_service = ImplicitResourceService(
+        scope_service = ConfiguredImplicitResourceService(
             tenant_scope_permissions=[],
             root_scope_permissions=["root_app:*:*"],
         )
@@ -2716,9 +2712,7 @@ class UpdateRoleBindingsForSubjectTests(_ReplicationAssertionsMixin, IdentityReq
 
     def test_update_rejects_explicit_default_role_on_standard_workspace(self):
         """Binding an explicit-DEFAULT role to a standard workspace should fail."""
-        from management.permission.scope_service import ImplicitResourceService, PermissionScopeCache
-
-        scope_service = ImplicitResourceService(
+        scope_service = ConfiguredImplicitResourceService(
             tenant_scope_permissions=["rbac:*:*"],
             root_scope_permissions=[],
             default_scope_permissions=["rbac:role_binding:*"],
@@ -2745,9 +2739,7 @@ class UpdateRoleBindingsForSubjectTests(_ReplicationAssertionsMixin, IdentityReq
 
     def test_update_rejects_permissionless_role_on_standard_workspace(self):
         """Binding a permissionless role to a standard workspace should fail."""
-        from management.permission.scope_service import ImplicitResourceService, PermissionScopeCache
-
-        scope_service = ImplicitResourceService(
+        scope_service = ConfiguredImplicitResourceService(
             tenant_scope_permissions=[],
             root_scope_permissions=[],
         )
@@ -2769,9 +2761,7 @@ class UpdateRoleBindingsForSubjectTests(_ReplicationAssertionsMixin, IdentityReq
 
     def test_update_rejects_mixed_default_and_granular_role_on_standard_workspace(self):
         """Binding a role with both explicit-DEFAULT and workspace-granular permissions to a standard workspace should fail."""
-        from management.permission.scope_service import ImplicitResourceService, PermissionScopeCache
-
-        scope_service = ImplicitResourceService(
+        scope_service = ConfiguredImplicitResourceService(
             tenant_scope_permissions=[],
             root_scope_permissions=[],
             default_scope_permissions=["explicit_app:*:*"],
@@ -2799,9 +2789,8 @@ class UpdateRoleBindingsForSubjectTests(_ReplicationAssertionsMixin, IdentityReq
 
     def test_update_allows_workspace_granular_role_on_standard_workspace(self):
         """Binding a workspace-granular (fallback-DEFAULT) role to a standard workspace should succeed."""
-        from management.permission.scope_service import ImplicitResourceService, PermissionScopeCache
 
-        scope_service = ImplicitResourceService(
+        scope_service = ConfiguredImplicitResourceService(
             tenant_scope_permissions=[],
             root_scope_permissions=[],
             default_scope_permissions=["explicit_app:*:*"],
@@ -2824,9 +2813,7 @@ class UpdateRoleBindingsForSubjectTests(_ReplicationAssertionsMixin, IdentityReq
 
     def test_update_allows_explicit_default_role_on_default_workspace(self):
         """Binding an explicit-DEFAULT role to the default workspace should succeed."""
-        from management.permission.scope_service import ImplicitResourceService, PermissionScopeCache
-
-        scope_service = ImplicitResourceService(
+        scope_service = ConfiguredImplicitResourceService(
             tenant_scope_permissions=[],
             root_scope_permissions=[],
             default_scope_permissions=["explicit_app:*:*"],
@@ -2851,7 +2838,7 @@ class UpdateRoleBindingsForSubjectTests(_ReplicationAssertionsMixin, IdentityReq
 
     def _all_scope_service(self):
         """Return (scope_service, scope_cache) configured with only an ALL-scoped permission."""
-        return ImplicitResourceService(
+        return ConfiguredImplicitResourceService(
             tenant_scope_permissions=[],
             root_scope_permissions=[],
             all_scope_permissions=["all_app:*:*"],

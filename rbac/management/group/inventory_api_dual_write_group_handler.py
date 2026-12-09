@@ -34,6 +34,7 @@ from management.inventory_replicator.types import RelationTuple
 from management.models import Workspace
 from management.permission.scope_service import (
     CONCRETE_SCOPES,
+    ConfiguredImplicitResourceService,
     ImplicitResourceService,
     TenantScopeResources,
 )
@@ -79,7 +80,7 @@ class InventoryApiDualWriteGroupHandler(InventoryApiDualWriteSubjectHandler):
             if resource_service is not None:
                 self._resource_service = resource_service
             else:
-                self._resource_service = ImplicitResourceService.from_settings()
+                self._resource_service = ConfiguredImplicitResourceService.from_settings()
 
             tenant = Tenant.objects.get(id=self.group.tenant_id)
             default_workspace = Workspace.objects.default(tenant=tenant)

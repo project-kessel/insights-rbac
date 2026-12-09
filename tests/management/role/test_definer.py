@@ -40,7 +40,7 @@ from management.models import (
     SeededRoleV2,
 )
 from management.permission.scope_model import GlobalScopeState, PermissionScopeState
-from management.permission.scope_service import CONCRETE_SCOPES, Scope
+from management.permission.scope_service import CONCRETE_SCOPES, ConfiguredImplicitResourceService, Scope
 from management.role.definer import (
     _lock_role_for_deletion,
     _role_binding_relations_to_remove,
@@ -1637,9 +1637,7 @@ class SeedMixedScopeTest(IdentityRequest):
         replicate.side_effect = InMemoryRelationReplicator(tuples).replicate
 
         # Create a system role with mixed permissions directly (bypasses full seeding).
-        from management.permission.scope_service import ImplicitResourceService
-
-        resource_service = ImplicitResourceService.from_settings()
+        resource_service = ConfiguredImplicitResourceService.from_settings()
 
         role = Role.objects.create(
             name="Mixed Scope Test Role",

@@ -24,7 +24,11 @@ from management.exceptions import NotFoundError, RequiredFieldError
 from management.inventory_replicator.inventory_replicator import ReplicationEventType
 from management.inventory_replicator.outbox_replicator import OutboxReplicator
 from management.models import Group, Permission, Workspace
-from management.permission.scope_service import ImplicitResourceService, PermissionScopeCache, permission_scope_cache
+from management.permission.scope_service import (
+    ConfiguredImplicitResourceService,
+    PermissionScopeCache,
+    permission_scope_cache,
+)
 from management.role.definer import seed_permissions, seed_roles
 from management.role.v2_exceptions import (
     CustomRoleRequiredError,
@@ -235,7 +239,7 @@ class RoleV2ServiceTests(IdentityRequest):
         from management.permission.scope_service import ImplicitResourceService
         from management.role.v2_exceptions import InvalidRolePermissionsError
 
-        scope_service = ImplicitResourceService(
+        scope_service = ConfiguredImplicitResourceService(
             tenant_scope_permissions=["tenant_app:*:*"],
             root_scope_permissions=["root_app:*:*"],
         )
@@ -259,7 +263,7 @@ class RoleV2ServiceTests(IdentityRequest):
             self.assertIn("root_app:res:read", msg)
 
     def test_create_role_with_overlapping_wildcards(self):
-        scope_service = ImplicitResourceService(
+        scope_service = ConfiguredImplicitResourceService(
             tenant_scope_permissions=["tenant_app:*:*", "tr_app:*:*"],
             root_scope_permissions=["root_app:*:*", "rd_app:*:*", "tr_app:root:*"],
             default_scope_permissions=["rd_app:default:*"],
@@ -317,7 +321,7 @@ class RoleV2ServiceTests(IdentityRequest):
         """Creating a role where all permissions share the same scope succeeds."""
         from management.permission.scope_service import ImplicitResourceService
 
-        scope_service = ImplicitResourceService(
+        scope_service = ConfiguredImplicitResourceService(
             tenant_scope_permissions=["tenant_app:*:*"],
             root_scope_permissions=[],
         )
@@ -340,7 +344,7 @@ class RoleV2ServiceTests(IdentityRequest):
         """ALL-scoped permissions can coexist with one concrete scope in a role."""
         from management.permission.scope_service import ImplicitResourceService
 
-        scope_service = ImplicitResourceService(
+        scope_service = ConfiguredImplicitResourceService(
             tenant_scope_permissions=["rbac:*:*"],
             root_scope_permissions=[],
             all_scope_permissions=["rbac:role_binding:*"],
@@ -368,7 +372,7 @@ class RoleV2ServiceTests(IdentityRequest):
         """A role with only ALL-scoped permissions succeeds (single scope)."""
         from management.permission.scope_service import ImplicitResourceService
 
-        scope_service = ImplicitResourceService(
+        scope_service = ConfiguredImplicitResourceService(
             tenant_scope_permissions=[],
             root_scope_permissions=[],
             all_scope_permissions=["rbac:role_binding:*"],
@@ -396,7 +400,7 @@ class RoleV2ServiceTests(IdentityRequest):
         """ALL-scoped permissions don't mask conflicts between two concrete scopes."""
         from management.permission.scope_service import ImplicitResourceService
 
-        scope_service = ImplicitResourceService(
+        scope_service = ConfiguredImplicitResourceService(
             tenant_scope_permissions=["tenant_app:*:*"],
             root_scope_permissions=["root_app:*:*"],
             all_scope_permissions=["allapp:*:*"],
@@ -1114,7 +1118,7 @@ class RoleV2ServiceListResourceTypeTests(IdentityRequest):
         self._root_ws = bootstrap_result.root_workspace
         self._default_ws = bootstrap_result.default_workspace
 
-        scope_service = ImplicitResourceService(
+        scope_service = ConfiguredImplicitResourceService(
             tenant_scope_permissions=["tenant_app:*:*"],
             root_scope_permissions=["root_app:*:*"],
             default_scope_permissions=["explicit_default_app:*:*"],
@@ -1234,7 +1238,7 @@ class RoleV2ServiceListAllScopeTests(IdentityRequest):
         self._root_ws = bootstrapped.root_workspace
         self._default_ws = bootstrapped.default_workspace
 
-        scope_service = ImplicitResourceService(
+        scope_service = ConfiguredImplicitResourceService(
             tenant_scope_permissions=["tenant_app:*:*"],
             root_scope_permissions=["root_app:*:*"],
             all_scope_permissions=["all_app:*:*"],
@@ -1375,7 +1379,7 @@ class RoleV2ServiceListExplicitDefaultScopeTests(IdentityRequest):
             parent=self._default_ws,
         )
 
-        scope_service = ImplicitResourceService(
+        scope_service = ConfiguredImplicitResourceService(
             tenant_scope_permissions=["tenant_app:*:*"],
             root_scope_permissions=["root_app:*:*"],
             default_scope_permissions=["explicit_app:*:*"],

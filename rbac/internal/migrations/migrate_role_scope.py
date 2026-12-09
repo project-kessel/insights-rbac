@@ -26,9 +26,9 @@ from django.conf import settings
 from django.db import OperationalError
 from management.atomic_transactions import atomic_block, atomic_with_retry
 from management.group.model import Group
-from management.permission.scope_service import ImplicitResourceService
-from management.inventory_replicator.outbox_replicator import OutboxReplicator
 from management.inventory_replicator.inventory_replicator import DualWriteException, InventoryReplicator
+from management.inventory_replicator.outbox_replicator import OutboxReplicator
+from management.permission.scope_service import ConfiguredImplicitResourceService, ImplicitResourceService
 from management.role.model import Role, RoleScopeState
 from migration_tool.migrate_binding_scope import (
     migrate_car_bindings,
@@ -174,7 +174,7 @@ def migrate_role_scope_if_changed(v1_role: Role, replicator: Optional[InventoryR
     if not v1_role.system:
         raise ValueError(f"Expected system role, but got pk={v1_role.pk!r}")
 
-    resource_service = ImplicitResourceService.from_settings()
+    resource_service = ConfiguredImplicitResourceService.from_settings()
 
     with atomic_block():
         initial_check = _check_migration(role=v1_role, resource_service=resource_service, expected_version=None)

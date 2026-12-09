@@ -39,7 +39,12 @@ from management.inventory_replicator.types import RelationTuple
 from management.notifications.notification_handlers import role_obj_change_notification_handler
 from management.permission.model import Permission
 from management.permission.scope_model import GlobalScopeState, PermissionScopeState
-from management.permission.scope_service import CONCRETE_SCOPES, ImplicitResourceService, Scope
+from management.permission.scope_service import (
+    CONCRETE_SCOPES,
+    ConfiguredImplicitResourceService,
+    ImplicitResourceService,
+    Scope,
+)
 from management.role.inventory_api_dual_write_handler import (
     InventoryApiDualWriteHandler,
     SeedingInventoryApiDualWriteHandler,
@@ -335,7 +340,7 @@ def seed_roles(force_create_relationships=False, force_update_relationships=Fals
     current_roles: list[Role] = list()
 
     platform_roles = _seed_platform_roles()
-    resource_service = ImplicitResourceService.from_settings()
+    resource_service = ConfiguredImplicitResourceService.from_settings()
     for role_file_name in role_files:
         role_file_path = os.path.join(roles_directory, role_file_name)
         with open(role_file_path) as json_file:
@@ -417,7 +422,7 @@ def seed_permissions():
                 try:
                     with transaction.atomic():
                         new_scope_version = GlobalScopeState.get_latest_version(for_update=True) + 1
-                        resource_service = ImplicitResourceService.from_settings()
+                        resource_service = ConfiguredImplicitResourceService.from_settings()
                         any_scope_updated = False
 
                         for operation_object in operation_objects:

@@ -31,7 +31,13 @@ from management.inventory_replicator.inventory_replicator import (
     raise_dual_write_exception,
 )
 from management.models import Workspace
-from management.permission.scope_service import CONCRETE_SCOPES, ImplicitResourceService, Scope, TenantScopeResources
+from management.permission.scope_service import (
+    CONCRETE_SCOPES,
+    ConfiguredImplicitResourceService,
+    ImplicitResourceService,
+    Scope,
+    TenantScopeResources,
+)
 from management.principal.model import Principal
 from management.role.model import BindingMapping, Role
 from management.role.v2_model import SeededRoleV2
@@ -71,7 +77,7 @@ class InventoryApiDualWriteCrossAccessHandler(InventoryApiDualWriteSubjectHandle
             return
 
         if resource_service is None:
-            resource_service = ImplicitResourceService.from_settings()
+            resource_service = ConfiguredImplicitResourceService.from_settings()
 
         self._resource_service = resource_service
 

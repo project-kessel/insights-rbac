@@ -31,7 +31,11 @@ from management.audit_log.model import AuditLog
 from management.inventory_replicator.noop_replicator import NoopReplicator
 from management.inventory_replicator.outbox_replicator import OutboxReplicator
 from management.models import Permission, Workspace
-from management.permission.scope_service import ImplicitResourceService, PermissionScopeCache, permission_scope_cache
+from management.permission.scope_service import (
+    ConfiguredImplicitResourceService,
+    PermissionScopeCache,
+    permission_scope_cache,
+)
 from management.problem_details import ProblemType
 from management.role.definer import seed_permissions, seed_roles
 from management.role.v2_model import CustomRoleV2, PlatformRoleV2, RoleV2, SeededRoleV2
@@ -58,7 +62,7 @@ CACHE_PATCH_TARGET = "management.role.v2_util.permission_scope_cache"
 
 def _scope_cache(tenant_perms="", root_perms="", default_perms=""):
     """Build a PermissionScopeCache backed by a test ImplicitResourceService."""
-    scope_service = ImplicitResourceService(
+    scope_service = ConfiguredImplicitResourceService(
         tenant_scope_permissions=[p.strip() for p in tenant_perms.split(",") if p.strip()],
         root_scope_permissions=[p.strip() for p in root_perms.split(",") if p.strip()],
         default_scope_permissions=[p.strip() for p in default_perms.split(",") if p.strip()],

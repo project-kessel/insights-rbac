@@ -185,9 +185,10 @@ def _start_rh_notifications_delivery(now):
 
 def _send_rh_notifications_batch(delivery, now):
     """Advance the cursor only past tenants whose every Kafka send was acknowledged."""
-    from api.models import Tenant
     from management.notifications.model import RhNotificationDelivery
-    from management.notifications.notification_handlers import noto_producer, notify_with_future
+    from management.notifications.notification_handlers import notify_with_future, noto_producer
+
+    from api.models import Tenant
 
     events = list(delivery.events.order_by("created", "id").values("event_type", "payload"))
     ready_tenants = Tenant.objects.exclude(tenant_name="public").filter(ready=True)
@@ -860,7 +861,7 @@ def run_kessel_parity_checks_in_worker(org_ids=None):
         WorkspaceRelationInventoryChecker,
         generate_seeded_role_hierarchy_tuples,
     )
-    from management.permission.scope_service import ImplicitResourceService
+    from management.permission.scope_service import ConfiguredImplicitResourceService
     from management.role.v2_model import CustomRoleV2, SeededRoleV2
     from management.tenant_mapping.model import TenantMapping
     from management.workspace.model import Workspace
@@ -895,7 +896,7 @@ def run_kessel_parity_checks_in_worker(org_ids=None):
     seeded_hierarchy_passed = True
 
     seeded_roles = SeededRoleV2.objects.select_related("v1_source").prefetch_related("v1_source__access")
-    implicit_resource_service = ImplicitResourceService.from_settings() if seeded_roles.exists() else None
+    implicit_resource_service = ConfiguredImplicitResourceService.from_settings() if seeded_roles.exists() else None
 
     for seeded_role in seeded_roles:
         try:

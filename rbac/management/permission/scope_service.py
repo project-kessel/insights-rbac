@@ -16,6 +16,7 @@
 #
 """Helper for determining workspace/tenant binding levels for permissions."""
 
+import abc
 import dataclasses
 import logging
 from enum import IntEnum
@@ -164,8 +165,48 @@ def bound_model_for_scope(
     raise ValueError(f"Unexpected scope: {scope}")
 
 
-class ImplicitResourceService:
-    """Classifies permissions based on their default scope."""
+class ImplicitResourceService(abc.ABC):
+    """Base class for determining the scopes of permissions."""
+
+    @abc.abstractmethod
+    def is_explicitly_scoped(self, permission: str) -> bool:
+        """Return True if the permission's scope has been explicitly configured."""
+        ...
+
+    @abc.abstractmethod
+    def all_scopes_for_permission(self, permission: str) -> set[Scope]:
+        """Return every scope that a permission covers, including scopes of narrower patterns it subsumes.
+
+        A permission has the union of the following scopes:
+        * The scope assigned to the permission that most closely subsumes it (or, if no such permission exists,
+          the DEFAULT scope).
+        * If the permission is a wildcard, the scopes assigned to permissions that the permission subsumes.
+
+        The most closely subsuming permission is searched for in the following order:
+        1. Exact app:resource_type:verb match.
+        2. Wildcard app:resource_type:* match.
+        3. Wildcard app:*:verb match.
+        4. Wildcard app:*:* match.
+        5. Finally, if no prior match exists, the DEFAULT scope.
+
+        Note that, if the permission is a wildcard, some of these steps will be redundant. For instance,
+        if the permission is app:*:verb, there are only two possible matches: app:*:verb and app:*:*.
+        """
+        ...
+
+    def binding_scopes_for_role(self, role: Role) -> list[Scope]:
+        """Return the scopes at which bindings should be created for this role.
+
+        If the role has mixed scopes including TENANT, TENANT is split out and the
+        remaining workspace scopes are merged to the highest among them.
+        ROOT+DEFAULT without TENANT collapses to ROOT (workspace parent inheritance).
+        """
+        # TODO: this may need to eventually take into account resource definitions for custom roles.
+        return binding_scopes_for_permissions((a.permission.permission for a in role.access.all()), self)
+
+
+class ConfiguredImplicitResourceService(ImplicitResourceService):
+    """Classifies permissions based on their scope as provided at construction."""
 
     _permissions_map: dict[PermissionValue, Scope]
 
@@ -326,16 +367,6 @@ class ImplicitResourceService:
             *self._subsumed_scopes_for_permission(parsed),
         }
 
-    def binding_scopes_for_role(self, role: Role) -> list[Scope]:
-        """Return the scopes at which bindings should be created for this role.
-
-        If the role has mixed scopes including TENANT, TENANT is split out and the
-        remaining workspace scopes are merged to the highest among them.
-        ROOT+DEFAULT without TENANT collapses to ROOT (workspace parent inheritance).
-        """
-        # TODO: this may need to eventually take into account resource definitions for custom roles.
-        return binding_scopes_for_permissions((a.permission.permission for a in role.access.all()), self)
-
 
 SCOPE_RESOURCE_TYPE: dict[Scope, str] = {
     Scope.TENANT: "tenant",
@@ -397,9 +428,9 @@ def resolve_workspace_scope(resource_id: str, tenant: Tenant) -> tuple[Scope, bo
 """
 A global ImplicitResourceService configured using Django Settings.
 
-See ImplicitResourceService.from_settings for details on how this is configured.
+See ConfiguredImplicitResourceService.from_settings for details on how this is configured.
 """
-default_implicit_resource_service = ImplicitResourceService.from_settings()
+default_implicit_resource_service = ConfiguredImplicitResourceService.from_settings()
 
 
 class PermissionScopeCache:

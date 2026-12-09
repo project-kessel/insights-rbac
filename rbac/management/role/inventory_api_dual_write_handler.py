@@ -37,7 +37,11 @@ from management.inventory_replicator.noop_replicator import NoopReplicator
 from management.inventory_replicator.outbox_replicator import OutboxReplicator
 from management.inventory_replicator.types import RelationTuple
 from management.models import Workspace
-from management.permission.scope_service import CONCRETE_SCOPES, ImplicitResourceService, bound_model_for_scope
+from management.permission.scope_service import (
+    CONCRETE_SCOPES,
+    ConfiguredImplicitResourceService,
+    bound_model_for_scope,
+)
 from management.role.model import BindingMapping, Role
 from management.role.platform import (
     admin_platform_parent_scopes_for_seeded_system_role,
@@ -106,7 +110,7 @@ class SeedingInventoryApiDualWriteHandler(BaseInventoryApiDualWriteHandler):
     def __init__(self, role: Role, replicator: Optional[InventoryReplicator] = None):
         """Initialize SeedingInventoryApiDualWriteHandler."""
         super().__init__(replicator)
-        self.implicit_resource_service = ImplicitResourceService.from_settings()
+        self.implicit_resource_service = ConfiguredImplicitResourceService.from_settings()
         self.role = role
 
         if not role.system:
@@ -370,7 +374,7 @@ class InventoryApiDualWriteHandler(BaseInventoryApiDualWriteHandler):
             self.root_workspace = Workspace.objects.root(tenant=binding_tenant)
             self.default_workspace = Workspace.objects.default(tenant=binding_tenant)
 
-            self.resource_service = ImplicitResourceService.from_settings()
+            self.resource_service = ConfiguredImplicitResourceService.from_settings()
 
             assert_v1_write_allowed(self.tenant)
         except Exception as e:

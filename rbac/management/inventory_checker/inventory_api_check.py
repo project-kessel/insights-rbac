@@ -36,7 +36,12 @@ from kessel.inventory.v1beta2 import (
 from kessel.inventory.v1beta2.check_request_pb2 import CheckRequest
 from management.group.platform import DefaultGroupNotAvailableError, GlobalPolicyIdService
 from management.inventory_replicator.types import RelationTuple
-from management.permission.scope_service import CONCRETE_SCOPES, ImplicitResourceService, Scope
+from management.permission.scope_service import (
+    CONCRETE_SCOPES,
+    ConfiguredImplicitResourceService,
+    ImplicitResourceService,
+    Scope,
+)
 from management.role.platform import admin_platform_parent_scopes_for_seeded_system_role, platform_v2_role_uuid_for
 from management.role.relations import role_child_relationship
 from management.tenant_mapping.model import DefaultAccessType, TenantMapping
@@ -555,7 +560,7 @@ def generate_seeded_role_hierarchy_tuples(
         return []
 
     if implicit_resource_service is None:
-        implicit_resource_service = ImplicitResourceService.from_settings()
+        implicit_resource_service = ConfiguredImplicitResourceService.from_settings()
 
     binding_scopes = set(implicit_resource_service.binding_scopes_for_role(v1_role))
     admin_scopes = set(admin_platform_parent_scopes_for_seeded_system_role(v1_role.name, binding_scopes))
