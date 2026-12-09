@@ -1,7 +1,7 @@
 {
     "_meta": {
         "hash": {
-            "sha256": "26ee9b0024a10052daa4bdb37d06aa08ec4ca0e97cb9b742da09e61ad0f2b2f1"
+            "sha256": "f8cf5b2eed22641a92d3aa0f18e7190643bded889c47c8ce7547be964c0dfc6c"
         },
         "pipfile-spec": 6,
         "requires": {
@@ -1874,12 +1874,12 @@
         },
         "sentry-sdk": {
             "hashes": [
-                "sha256:0bcfa6928ea5adbb89591858b514d27adac27c7a3cccc31b20ed10e0b09eda9e",
-                "sha256:4a2ab97b16e4693c325ab361c7bbbb346dbc7d0bc0150922d795a25bac8d5280"
+                "sha256:28d9a54cfd3a278618ebb883c1eb93957505f0688d4c15c8ffc9c56ec3bc7c19",
+                "sha256:373f0a15aec8faccfac73bc5e2936224b3ed0802d4316065d418ff3898b9a2da"
             ],
             "index": "pypi",
-            "markers": "python_version >= '3.6'",
-            "version": "==2.73.0"
+            "markers": "python_version >= '3.7'",
+            "version": "==3.0.2"
         },
         "setuptools": {
             "hashes": [

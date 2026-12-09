@@ -110,6 +110,21 @@ Env vars: `RBAC_KAFKA_CONSUMER_TOPIC`, `RBAC_KAFKA_CONSUMER_GROUP_ID` (default `
 
 Configured by Clowder (`KAFKA_AUTH` dict with SASL/SSL settings). Falls back to plain `bootstrap_servers` locally. The consumer filters out producer-only configs (`retries`, `acks`, etc.) from shared `KAFKA_AUTH`.
 
+### GlitchTip error reporting
+
+Django and the Kafka consumer initialize the Sentry SDK when `GLITCHTIP_DSN` is set. Both use the shared
+configuration in `rbac/rbac/glitchtip.py`. INFO and higher application logs become breadcrumbs, and ERROR
+and higher application logs generate events. The SDK's standalone log stream is disabled. Both paths filter
+benign Kafka noise, and the consumer adds tags for the component and consumer group.
+
+The shared configuration opts out of automatic user, HTTP body, cookie, queue payload, database query data,
+and GraphQL, GenAI and MCP content collection. It filters sensitive request headers and query parameters,
+redacts sensitive stack locals, and retains exception stack traces for diagnosis. In event extras and
+breadcrumb data, the scrubber replaces the entire value of a sensitive key with `[Filtered]`, including
+keys in nested dictionaries and lists. Matching ignores case and treats hyphens and underscores as equivalent,
+so both `X-Api-Key` and `x_api_key` are redacted. Containers at the SDK's serialization depth limit are
+redacted as a whole because converting them to text would hide their field names from the scrubber.
+
 ## 4. Kessel Inventory API (gRPC) -- Access Checks
 
 Two access check patterns in `management/permissions/workspace_inventory_access.py`:
