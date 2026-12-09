@@ -471,6 +471,7 @@ class RebalanceListener(AsyncConsumerRebalanceListener):
             revoked: List of TopicPartition objects being revoked
         """
         await self._run_in_thread(self._on_revoked, list(revoked))
+        logger.info("Finished processing partition revocation event.")
 
     async def on_partitions_assigned(self, assigned):
         """Handle partition assignment during rebalance.
@@ -482,6 +483,7 @@ class RebalanceListener(AsyncConsumerRebalanceListener):
             assigned: List of TopicPartition objects being assigned
         """
         await self._run_in_thread(self._on_assigned, list(assigned))
+        logger.info("Finished processing partition assignment event.")
 
 
 def make_consumer_metrics(prefix: str) -> BaseConsumerMetrics:
@@ -600,6 +602,23 @@ class BaseRBACKafkaConsumer[BatchData](abc.ABC):
 
         # Offset manager (will be initialized when consumer is created)
         self.offset_manager: Optional[OffsetManager] = None
+
+        logger.info(
+            "BaseRBACKafkaConsumer created with: "
+            + (
+                ", ".join(
+                    [
+                        f"{self.topic=}",
+                        f"{self.group_id=}",
+                        f"{self.retry_config=}",
+                        f"{self.commit_config=}",
+                        f"{self.health_check_interval=}",
+                        f"{self._batch_size=}",
+                        f"{self._batch_timeout_sec}=",
+                    ]
+                )
+            )
+        )
 
     def _create_consumer(self) -> KafkaConsumer:
         """Create and configure Kafka consumer."""
