@@ -58,11 +58,13 @@ flake8-import-order = "==0.19.2"
 flake8-quotes = "==3.4.0"
 types-pyyaml = "==6.0.12.20261030"
 flake8 = "==7.5.0"
-pre-commit = "==4.7.0"
 mypy = "==2.4.1"
 psycopg2-binary = "==2.9.13"
 tblib = "*"
-tox = "*"
+
+[scripts]
+pre-commit = "./tools/.venv/bin/pre-commit"
+tox = "./tools/.venv/bin/tox"
 
 [requires]
 python_version = "3.12"
