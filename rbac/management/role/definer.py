@@ -38,7 +38,8 @@ from management.inventory_replicator.inventory_replicator import ReplicationEven
 from management.inventory_replicator.types import RelationTuple
 from management.notifications.notification_handlers import role_obj_change_notification_handler
 from management.permission.model import Permission
-from management.permission.scope_service import CONCRETE_SCOPES, ImplicitResourceService
+from management.permission.scope_model import GlobalScopeState, PermissionScopeState
+from management.permission.scope_service import CONCRETE_SCOPES, ImplicitResourceService, Scope
 from management.role.inventory_api_dual_write_handler import (
     InventoryApiDualWriteHandler,
     SeedingInventoryApiDualWriteHandler,
@@ -365,6 +366,35 @@ def seed_roles(force_create_relationships=False, force_update_relationships=Fals
             migrate_role_scope_if_changed(role)
 
 
+def _update_permission_scope_state(
+    permission: Permission, new_scope_version: int, resource_service: ImplicitResourceService
+) -> bool:
+    previous_scope_state = PermissionScopeState.objects.select_for_update().filter(permission=permission).first()
+
+    new_scopes = resource_service.all_scopes_for_permission(permission.permission)
+    new_is_explicitly_scoped = resource_service.is_explicitly_scoped(permission.permission)
+
+    if previous_scope_state is not None:
+        previous_state_values = (
+            set(Scope(s) for s in previous_scope_state.scopes),
+            previous_scope_state.is_explicitly_scoped,
+        )
+
+        if previous_state_values == (new_scopes, new_is_explicitly_scoped):
+            return False
+
+    PermissionScopeState.objects.update_or_create(
+        permission=permission,
+        defaults=dict(
+            version=new_scope_version,
+            scopes=sorted(int(s) for s in new_scopes),
+            is_explicitly_scoped=new_is_explicitly_scoped,
+        ),
+    )
+
+    return True
+
+
 def seed_permissions():
     """Update or create defined permissions."""
     public_tenant = Tenant.objects.get(tenant_name="public")
@@ -386,6 +416,10 @@ def seed_permissions():
             for resource, operation_objects in data.items():
                 try:
                     with transaction.atomic():
+                        new_scope_version = GlobalScopeState.get_latest_version(for_update=True) + 1
+                        resource_service = ImplicitResourceService.from_settings()
+                        any_scope_updated = False
+
                         for operation_object in operation_objects:
                             # There are some old configs, e.g., cost-management still stay in CI
                             if not isinstance(operation_object, str):
@@ -403,6 +437,16 @@ def seed_permissions():
                             if created:
                                 logger.info(f"Created permission {permission.permission}.")
                             current_permission_ids.add(permission.id)
+
+                            if _update_permission_scope_state(
+                                permission=permission,
+                                new_scope_version=new_scope_version,
+                                resource_service=resource_service,
+                            ):
+                                any_scope_updated = True
+
+                        if any_scope_updated:
+                            GlobalScopeState.set_latest_version(new_scope_version)
 
                         # need to iterate over the objects with requirements AFTER all perms are created
                         operation_objects_with_requires = [obj for obj in operation_objects if "requires" in obj]

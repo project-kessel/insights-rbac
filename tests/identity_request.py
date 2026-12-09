@@ -25,6 +25,8 @@ from unittest.mock import Mock
 
 from django.test import TestCase, TransactionTestCase, override_settings
 from faker import Faker
+
+from management.permission.scope_model import GlobalScopeState
 from management.permission.scope_service import permission_scope_cache
 
 from api.common import RH_IDENTITY_HEADER
@@ -190,3 +192,4 @@ class TransactionalIdentityRequest(BaseIdentityRequest, TransactionTestCase):
         super().setUp()
 
         Tenant.objects.get_or_create(tenant_name="public")
+        GlobalScopeState.objects.get_or_create()
