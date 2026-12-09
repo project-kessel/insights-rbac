@@ -541,8 +541,17 @@ class ConsumerBatched:
 
     def __post_init__(self):
         """Verify that the object's state is valid."""
+        if not isinstance(self.batch_size, int):
+            raise TypeError(f"Expected batch_size to be an int, but got: {self.batch_size!r}")
+
         if self.batch_size < 1:
-            raise ValueError(f"Expected batch size to be at least 1, but got: {self.batch_size}")
+            raise ValueError(f"Expected batch_size to be at least 1, but got: {self.batch_size}")
+
+        if not isinstance(self.batch_timeout_sec, (int, float)):
+            raise TypeError(f"Expected batch_timeout_sec to be an int or a float, but got: {self.batch_timeout_sec!r}")
+
+        if self.batch_timeout_sec <= 0:
+            raise TypeError(f"Expected batch_timeout_sec to be positive, but got: {self.batch_timeout_sec}")
 
 
 @dataclass(frozen=True)
@@ -590,13 +599,14 @@ class BaseRBACKafkaConsumer[BatchData](abc.ABC):
         self.metrics = metrics
         self._assignment_lock = RLock()
         self._expected_partitions = set[TopicPartition]()
+        self._initial_assignment_done = False
 
         if isinstance(batch_config, ConsumerBatched):
             self._batch_size = batch_config.batch_size
-            self._batch_timeout_sec = batch_config.batch_timeout_sec
+            self._batch_timeout_sec: float | None = batch_config.batch_timeout_sec
         elif isinstance(batch_config, ConsumerUnbatched):
             self._batch_size = 1
-            self._batch_timeout_sec = float("inf")
+            self._batch_timeout_sec = None
         else:
             raise TypeError(f"Invalid batch_config: {batch_config!r}")
 
@@ -630,6 +640,9 @@ class BaseRBACKafkaConsumer[BatchData](abc.ABC):
                 "auto_offset_reset": "earliest",  # Process all messages from beginning if no offset exists
                 "enable_auto_commit": False,  # Manual commit for at-least-once processing
                 "group_id": self.group_id,
+                "consumer_timeout_ms": (
+                    self._batch_timeout_sec * 1000 if self._batch_timeout_sec is not None else float("inf")
+                ),
             }
 
             for key in base_config.keys():
@@ -934,6 +947,9 @@ class BaseRBACKafkaConsumer[BatchData](abc.ABC):
             self._do_handle_partitions_assigned(assigned_partitions)
             self._expected_partitions.update(assigned_partitions)
 
+            if len(self._expected_partitions) > 0:
+                self._initial_assignment_done = True
+
     def _initialize_partition_offset_tracking(self, topic_partition, last_committed_offsets):
         """Initialize offset tracking for a new partition.
 
@@ -1041,31 +1057,89 @@ class BaseRBACKafkaConsumer[BatchData](abc.ABC):
         """Perform any setup required before handling a message."""
         ...
 
+    def _generate_message_batches(self) -> Generator[list[ConsumerRecord], None, None]:
+        batch = []
+        batch_start_time = time.monotonic()
+
+        def release_batch():
+            nonlocal batch, batch_start_time
+
+            if len(batch) > 0:
+                logger.info(f"Releasing batch of size {len(batch)}.")
+                yield batch
+
+            batch_start_time = time.monotonic()
+            batch = []
+
+        def release_batch_if_full():
+            timed_out = (self._batch_timeout_sec is not None) and (
+                time.monotonic() - batch_start_time >= self._batch_timeout_sec
+            )
+
+            if (len(batch) >= self._batch_size) or timed_out:
+                yield from release_batch()
+
+        while True:
+            if self._shutdown_in_progress:
+                logger.info("Stopping message loop because shutdown is in progress.")
+                return
+
+            with self._assignment_lock:
+                if self._initial_assignment_done and (len(self._expected_partitions) == 0):
+                    logger.info("Stopping message loop because all partitions have been revoked.")
+                    return
+
+            if self.consumer is None:
+                raise RuntimeError("Expected consumer not to be None")
+
+            logger.info("Beginning new consumer iteration.")
+
+            iteration_start_time = time.monotonic()
+            attempt_had_message = False
+
+            for message in self.consumer:
+                batch.append(message)
+                attempt_had_message = True
+
+                batch_elapsed = time.monotonic() - batch_start_time
+
+                logger.info(
+                    f"Received message (topic: {message.topic}, partition: {message.partition}, "
+                    f"offset: {message.offset}). "
+                    f"Pending batch size: {len(batch)}; elapsed time: {batch_elapsed} seconds."
+                )
+
+                yield from release_batch_if_full()
+
+            iteration_duration = time.monotonic() - iteration_start_time
+            logger.info(f"Reached end of consumer iteration after {iteration_duration} seconds.")
+
+            yield from release_batch_if_full()
+
+            # Attempt to detect reaching the end of the consumer (rather than just hitting a timeout),
+            # since KafkaConsumer provides no way to determine this. We really *should* just switch to the
+            # polling API, but that would require non-trivial surgery. So, instead we just check for the consumer
+            # returning no messages almost immediately. If we happen to have spurious false positives here,
+            # that's fine; the consumer will halt (which is an expected condition) and a new instance will be
+            # launched to take its place by Kubernetes.
+            #
+            # I'm sorry.
+            #
+            # TODO replace this
+            if (
+                (not attempt_had_message)
+                and (iteration_duration < 5)
+                and ((self._batch_timeout_sec is None) or (iteration_duration < self._batch_timeout_sec))
+            ):
+                logger.info("End of consumer detected; not iterating further.")
+                yield from release_batch()
+                return
+
     def _run_message_loop(self):
         """Run the main message consumption loop."""
         last_committed_offsets = {}
 
-        def generate_batches() -> Generator[list[ConsumerRecord], None, None]:
-            if self.consumer is None:
-                raise RuntimeError("Expected consumer not to be None")
-
-            batch = []
-            batch_start_time = time.monotonic()
-
-            for message in self.consumer:
-                batch.append(message)
-
-                if (len(batch) >= self._batch_size) or (
-                    time.monotonic() >= (batch_start_time + self._batch_timeout_sec)
-                ):
-                    yield batch
-                    batch_start_time = time.monotonic()
-                    batch = []
-
-            if len(batch) > 0:
-                yield batch
-
-        for batch in generate_batches():
+        for batch in self._generate_message_batches():
             try:
                 initial_batch_data = self._prepare_for_batch(batch)
             except Exception as e:
