@@ -51,7 +51,8 @@ target below starts PostgreSQL; start Redis separately if needed. Make targets
 that run Django read `.env`.
 
 ```bash
-pipenv install --dev     # Install dependencies
+pipenv sync --dev        # Install locked application and test dependencies
+make install-tools       # Install tox and pre-commit
 cp .env.example .env     # Configure local settings
 ```
 
