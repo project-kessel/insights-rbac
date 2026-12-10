@@ -21,6 +21,7 @@ from unittest.mock import patch
 from django.db import connection, transaction
 from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
+from management.exceptions import DefaultBindingPrerequisiteError
 from management.group.definer import seed_group
 from management.group.model import Group
 from management.group.platform import DefaultGroupNotAvailableError, GlobalPolicyIdService
@@ -311,7 +312,7 @@ class V2OptInDefaultBindingsTests(IdentityRequest):
 
         Group.admin_default_set().public_tenant_only().delete()
 
-        with self.assertRaises(RuntimeError):
+        with self.assertRaises(DefaultBindingPrerequisiteError):
             with transaction.atomic():
                 set_v2_opt_in_state(self.tenant, True)
 
@@ -331,11 +332,10 @@ class V2OptInDefaultBindingsTests(IdentityRequest):
 
         with patch.object(RoleBindingService, "_get_resource_for_scope", side_effect=resolve_resource):
             # create_default_bindings() wraps the lookup failure with tenant context.
-            with self.assertRaisesRegex(RuntimeError, "Failed to create default bindings") as raised:
+            with self.assertRaisesRegex(DefaultBindingPrerequisiteError, "Missing default workspace") as raised:
                 set_v2_opt_in_state(self.tenant, True)
 
         self.assertIsInstance(raised.exception.__cause__, Workspace.DoesNotExist)
-        self.assertIn("Could not determine resource", str(raised.exception.__cause__))
         self.mapping.refresh_from_db()
         self.assertIsNone(self.mapping.v2_opted_in_at)
         self.assertEqual(self._count_default_bindings(DefaultAccessType.ADMIN), 0)
@@ -372,7 +372,11 @@ class V2OptInDefaultBindingsTests(IdentityRequest):
         self.assertEqual(self._count_default_bindings(DefaultAccessType.USER), len(CONCRETE_SCOPES))
 
     def test_role_binding_reads_do_not_check_or_create_default_bindings(self):
-        """List and subject lookups on a tenant without bindings only issue the requested read."""
+        """Reads on an opted-in tenant with missing default bindings leave them for the backfill."""
+        set_v2_opt_in_state(self.tenant, True)
+        tenant_bindings = RoleBinding.objects.filter(tenant=self.tenant)
+        tenant_bindings.delete()
+
         service = RoleBindingService(self.tenant)
         params = {
             "resource_id": self.tenant.tenant_resource_id(),
@@ -387,9 +391,16 @@ class V2OptInDefaultBindingsTests(IdentityRequest):
 
         group, [user] = self.fixture.new_group("readers", self.tenant, users=["reader"])
         for subject_type, subject in ((SubjectType.GROUP, group), (SubjectType.USER, user)):
-            with self.subTest(subject_type=subject_type), CaptureQueriesContext(connection) as queries:
+            with self.subTest(subject_type=subject_type):
                 subject_params = {**params, "subject_type": subject_type, "subject_id": subject.uuid}
-                results = list(service.get_role_bindings_by_subject(subject_params))
+                with CaptureQueriesContext(connection) as queries:
+                    results = list(service.get_role_bindings_by_subject(subject_params))
                 self.assertEqual(results, [])
                 self.assertTrue(queries.captured_queries)
-                self.assertFalse(any("COUNT(" in query["sql"] for query in queries))
+                for query in queries:
+                    sql = query["sql"]
+                    # The group read counts its principals and joins the role binding table.
+                    has_principal_count = subject_type == SubjectType.GROUP and ' AS "principalCount"' in sql
+                    self.assertEqual(sql.upper().count("COUNT("), int(has_principal_count), sql)
+
+        self.assertFalse(tenant_bindings.exists())

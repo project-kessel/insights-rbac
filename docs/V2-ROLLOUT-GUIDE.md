@@ -47,7 +47,8 @@ In particular, use `v2_opted_in_at`, not `v2_write_activated_at` alone, for the 
    eligibility and returns the ineligibility report with a 422 response. Public opt-in accepts true
    only. A new opt-in records the timestamp and creates the default bindings in one transaction.
    If a required platform role, public default group, or workspace is missing, the transaction rolls
-   back. Restore the missing prerequisite and retry opt-in. A successful opt-in changes API behavior
+   back and the public endpoint identifies the missing prerequisite in the 500 response's
+   `errors[].detail`. Restore it and retry opt-in. A successful opt-in changes API behavior
    immediately, even before write activation.
 5. Confirm the state and default bindings, then run the checks below before allowing approved V2
    writes. **First committed V2 write activation is a one-way boundary.** Record its time and
@@ -102,6 +103,10 @@ Kessel parity. Default-binding backfill is not a general migration of every V1 r
 
 ## Recovery
 
+- During opt-in, `PATCH /_private/api/utils/tenant_v2_opt_in/<org_id>/` returns 422 with an
+  `error` message if a required platform role, default group, or workspace is missing.
+  Restore the reported prerequisite and retry. Unexpected database failures return 500 and
+  roll back the opt-in.
 - Before write activation, authorized operators can use
   `PATCH /_private/api/utils/tenant_v2_opt_in/<org_id>/` with `{"v2_opted_in":false}` and verify
   the returned state. The public API cannot opt out. Opt-out does **not** delete default bindings.
