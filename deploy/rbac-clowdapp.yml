@@ -1131,7 +1131,7 @@ objects:
     jobs:
       - name: user-id-populator
         podSpec:
-          image: quay.io/cloudservices/rbac:latest
+          image: ${IMAGE}:${IMAGE_TAG}
           command:
             - /opt/rbac/rbac/manage.py
             - import_tenant_user_data
@@ -1318,7 +1318,7 @@ objects:
             name: users-data
       - name: seed-roles-perms-groups
         podSpec:
-          image: quay.io/cloudservices/rbac:latest
+          image: ${IMAGE}:${IMAGE_TAG}
           command:
             - /opt/rbac/rbac/manage.py
             - seeds
@@ -1346,7 +1346,7 @@ objects:
               name: model-access-permissions
       - name: sa-id-populator
         podSpec:
-          image: quay.io/cloudservices/rbac:latest
+          image: ${IMAGE}:${IMAGE_TAG}
           command:
             - /opt/rbac/rbac/manage.py
             - import_service_account_data
@@ -1560,7 +1560,7 @@ objects:
             name: workspace-data
       - name: force-bootstrap-tenants
         podSpec:
-          image: quay.io/cloudservices/rbac:latest
+          image: ${IMAGE}:${IMAGE_TAG}
           command:
             - /opt/rbac/rbac/manage.py
             - bootstrap_tenants
