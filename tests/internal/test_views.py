@@ -44,6 +44,7 @@ from management.cache import TenantCache
 from management.group.inventory_api_dual_write_group_handler import (
     InventoryApiDualWriteGroupHandler,
 )
+from management.group.platform import DefaultGroupNotAvailableError
 from management.models import (
     BindingMapping,
     CustomRoleV2,
@@ -53,12 +54,14 @@ from management.models import (
     Role,
     Workspace,
 )
+from management.permission.scope_service import Scope
 from management.principal.model import Principal
 from management.inventory_replicator.noop_replicator import NoopReplicator
 from management.inventory_replicator.inventory_replicator import ReplicationEventType
 from management.role.model import Access, ResourceDefinition
 from management.role.v2_model import SeededRoleV2
 from management.role_binding.model import RoleBinding
+from management.role_binding.service import RoleBindingService
 from management.role.inventory_api_dual_write_handler import (
     InventoryApiDualWriteHandler,
     SeedingInventoryApiDualWriteHandler,
@@ -6753,6 +6756,34 @@ class InternalOptInViewsetTests(BaseInternalViewsetTests):
 
         response = self._patch({"v2_opted_in": True})
         self.assertEqual(response.status_code, status.HTTP_422_UNPROCESSABLE_ENTITY)
+        self.assertFalse(is_v2_opted_in(self.tenant))
+
+    def test_opt_in_missing_default_group(self):
+        with patch(
+            "management.role_binding.service.RoleBindingService._create_all_default_bindings",
+            side_effect=DefaultGroupNotAvailableError("Platform roles not available"),
+        ):
+            response = self._patch({"v2_opted_in": True})
+
+        self.assertEqual(response.status_code, status.HTTP_422_UNPROCESSABLE_ENTITY)
+        self.assertEqual(json.loads(response.content), {"error": "Platform roles not available"})
+        self.assertFalse(is_v2_opted_in(self.tenant))
+
+    def test_opt_in_missing_workspace(self):
+        get_resource_for_scope = RoleBindingService(self.tenant)._get_resource_for_scope
+
+        def resolve_resource(scope):
+            if scope == Scope.DEFAULT:
+                return ("workspace", None)
+            return get_resource_for_scope(scope)
+
+        with patch.object(RoleBindingService, "_get_resource_for_scope", side_effect=resolve_resource):
+            response = self._patch({"v2_opted_in": True})
+
+        self.assertEqual(response.status_code, status.HTTP_422_UNPROCESSABLE_ENTITY)
+        data = json.loads(response.content)
+        self.assertIn("Failed to create default bindings", data["error"])
+        self.assertIn("Could not determine resource", data["error"])
         self.assertFalse(is_v2_opted_in(self.tenant))
 
     def test_opt_out(self):

@@ -75,6 +75,7 @@ from management.cache import TenantCache
 from management.group.inventory_api_dual_write_group_handler import (
     InventoryApiDualWriteGroupHandler,
 )
+from management.group.platform import DefaultGroupNotAvailableError
 from management.inventory_checker.inventory_api_check import (
     BootstrappedTenantInventoryChecker,
     CrossAccountRequestInventoryChecker,
@@ -4963,7 +4964,12 @@ def update_tenant_v2_opt_in(request, org_id: str):
 
         try:
             set_v2_opt_in_state(tenant, requested_state)
-        except (TenantNotBootstrappedError, InvalidV2OptOutError) as e:
+        except (
+            TenantNotBootstrappedError,
+            InvalidV2OptOutError,
+            DefaultGroupNotAvailableError,
+            RuntimeError,
+        ) as e:
             return JsonResponse({"error": str(e)}, status=status.HTTP_422_UNPROCESSABLE_ENTITY)
 
         return JsonResponse({"v2_opted_in": requested_state})
