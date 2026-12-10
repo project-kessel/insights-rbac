@@ -20,7 +20,7 @@ from abc import abstractmethod
 import logging
 
 from django.conf import settings
-from django.db import transaction
+from django.db import OperationalError, transaction
 from django.db.models import Count
 from rest_framework import status
 from rest_framework.test import APIClient
@@ -6794,8 +6794,19 @@ class InternalOptInViewsetTests(BaseInternalViewsetTests):
         self.assertEqual(response.status_code, status.HTTP_422_UNPROCESSABLE_ENTITY)
         data = json.loads(response.content)
         self.assertIn("Failed to create default bindings", data["error"])
-        self.assertIn("Could not determine resource", data["error"])
+        self.assertIn("Missing default workspace", data["error"])
         self.assertFalse(is_v2_opted_in(self.tenant))
+
+    def test_unexpected_binding_failure_propagates(self):
+        for error in (OperationalError("database failure"), RuntimeError("unexpected failure")):
+            with (
+                self.subTest(error=error),
+                patch.object(RoleBindingService, "_create_all_default_bindings", side_effect=error),
+            ):
+                with self.assertRaises(type(error)) as raised:
+                    self._patch({"v2_opted_in": True})
+                self.assertIs(raised.exception, error)
+                self.assertFalse(is_v2_opted_in(self.tenant))
 
     def test_opt_out(self):
         set_v2_opt_in_state(self.tenant, True)
