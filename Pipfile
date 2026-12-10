@@ -63,8 +63,8 @@ psycopg2-binary = "==2.9.13"
 tblib = "*"
 
 [scripts]
-pre-commit = "./tools/.venv/bin/pre-commit"
-tox = "./tools/.venv/bin/tox"
+pre-commit = "sh -c 'ROOT=\"${PIPENV_PIPFILE%/*}\"; [ -z \"$ROOT\" ] && ROOT=\"$(git rev-parse --show-toplevel 2>/dev/null || pwd)\"; exec \"$ROOT/tools/.venv/bin/pre-commit\" \"$@\"' --"
+tox = "sh -c 'ROOT=\"${PIPENV_PIPFILE%/*}\"; [ -z \"$ROOT\" ] && ROOT=\"$(git rev-parse --show-toplevel 2>/dev/null || pwd)\"; exec \"$ROOT/tools/.venv/bin/tox\" \"$@\"' --"
 
 [requires]
 python_version = "3.12"
