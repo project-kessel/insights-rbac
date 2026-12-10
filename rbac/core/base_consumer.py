@@ -624,7 +624,7 @@ class BaseRBACKafkaConsumer[BatchData](abc.ABC):
                         f"{self.commit_config=}",
                         f"{self.health_check_interval=}",
                         f"{self._batch_size=}",
-                        f"{self._batch_timeout_sec}=",
+                        f"{self._batch_timeout_sec=}",
                     ]
                 )
             )
