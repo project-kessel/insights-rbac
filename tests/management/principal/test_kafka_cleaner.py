@@ -1050,6 +1050,49 @@ class PrincipalKafkaTests(IdentityRequest):
         # Just to be sure.
         mock_service.update_user.assert_called()
 
+    @patch("management.principal.proxy.PrincipalProxy.request_filtered_principals")
+    @patch("management.principal.cleaner.settings.KAFKA_PRINCIPAL_CLEANUP_TOPIC", "test-topic")
+    @override_settings(KAFKA_PRINCIPAL_CLEANUP_BATCH_TIMEOUT_MS=5000)
+    def test_unassigned_timeout(self, proxy_mock):
+        """Test that batches are released early when messages are slow to arrive."""
+        proxy_mock.return_value = {
+            "status_code": 200,
+            "data": [
+                {
+                    "user_id": 56780000,
+                    "org_id": "17685860",
+                    "username": "principal-test",
+                    "is_org_admin": False,
+                    "is_active": False,
+                }
+            ],
+        }
+
+        current_time = 0
+        iterator_returned = False
+
+        def make_iterator():
+            nonlocal current_time, iterator_returned
+
+            if iterator_returned:
+                self.fail("Extra iteration requested")
+
+            current_time = 600
+            iterator_returned = True
+            return iter([create_mock_kafka_message(KAFKA_MESSAGE_BODY)])
+
+        consumer_instance = MagicMock()
+        consumer_instance.__iter__.side_effect = make_iterator
+        self._consumer_constructor_mock.return_value = consumer_instance
+
+        with patch("core.base_consumer.time.monotonic") as time_mock:
+            time_mock.side_effect = lambda: current_time
+
+            consumer = PrincipalKafkaConsumer()
+            consumer.start_consuming()
+
+        self.assertTrue(iterator_returned)
+
     @patch("management.principal.cleaner.get_tenant_bootstrap_service")
     @patch("management.principal.proxy.PrincipalProxy.request_filtered_principals")
     @patch("management.principal.cleaner.settings.KAFKA_PRINCIPAL_CLEANUP_TOPIC", "test-topic")
