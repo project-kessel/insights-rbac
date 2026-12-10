@@ -263,8 +263,9 @@ spec:
             set -ex
             echo "RUN THE UNIT TESTS"
             pip install --upgrade pip
-            pip install tox
-            tox -r
+            pip install pipenv
+            make install-tools
+            tools/.venv/bin/tox -r
           securityContext:
             runAsUser: 0
           workingDir: /var/workdir
