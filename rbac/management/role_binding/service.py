@@ -25,7 +25,7 @@ from django.db import transaction
 from django.db.models import CharField, Count, Exists, Max, Min, OuterRef, Prefetch, Q, QuerySet, TextChoices
 from django.db.models.functions import Cast
 from management.atomic_transactions import atomic
-from management.exceptions import InvalidFieldError, NotFoundError, RequiredFieldError
+from management.exceptions import DefaultBindingPrerequisiteError, InvalidFieldError, NotFoundError, RequiredFieldError
 from management.group.model import Group
 from management.group.platform import DefaultGroupNotAvailableError, GlobalPolicyIdService
 from management.inventory_replicator.inventory_replicator import (
@@ -722,10 +722,10 @@ class RoleBindingService:
             logger.warning(
                 f"Platform roles not available, skipping default binding creation for tenant {self.tenant.org_id}"
             )
-        except Exception as e:
+        except (Group.DoesNotExist, Workspace.DoesNotExist) as e:
             error_msg = f"Failed to create default bindings for tenant {self.tenant.org_id}: {e}"
             logger.error(error_msg)
-            raise RuntimeError(error_msg) from e
+            raise DefaultBindingPrerequisiteError(error_msg) from e
 
     def _has_custom_default_group(self) -> bool:
         """Check if the tenant has a custom default group.
@@ -760,7 +760,7 @@ class RoleBindingService:
             # Get resource info for this scope
             resource_type, resource_id = self._get_resource_for_scope(scope)
             if resource_id is None:
-                message = f"Could not determine resource for scope {scope} in tenant {self.tenant.org_id}"
+                message = f"Missing {scope.name.lower()} {resource_type} for tenant {self.tenant.org_id}"
                 if not allow_incomplete:
                     raise Workspace.DoesNotExist(message)
                 logger.warning(message)

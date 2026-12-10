@@ -72,6 +72,7 @@ from management.atomic_transactions import (
 )
 from management.audit_log.model import AuditLog
 from management.cache import TenantCache
+from management.exceptions import DefaultBindingPrerequisiteError
 from management.group.inventory_api_dual_write_group_handler import (
     InventoryApiDualWriteGroupHandler,
 )
@@ -4968,7 +4969,7 @@ def update_tenant_v2_opt_in(request, org_id: str):
             TenantNotBootstrappedError,
             InvalidV2OptOutError,
             DefaultGroupNotAvailableError,
-            RuntimeError,
+            DefaultBindingPrerequisiteError,
         ) as e:
             error_message = str(e) or "Platform default group not available"
             return JsonResponse({"error": error_message}, status=status.HTTP_422_UNPROCESSABLE_ENTITY)
