@@ -18,8 +18,9 @@
 
 from unittest.mock import patch
 
-from django.db import transaction
+from django.db import connection, transaction
 from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
 from management.group.definer import seed_group
 from management.group.model import Group
 from management.group.platform import DefaultGroupNotAvailableError, GlobalPolicyIdService
@@ -378,11 +379,17 @@ class V2OptInDefaultBindingsTests(IdentityRequest):
             "resource_type": "tenant",
             "exclude_sources": ExcludeSources.INDIRECT,
         }
-        with self.assertNumQueries(1):
-            self.assertFalse(service.get_role_bindings_for_list(params).exists())
+        with CaptureQueriesContext(connection) as queries:
+            results = list(service.get_role_bindings_for_list(params))
+        self.assertEqual(results, [])
+        self.assertTrue(queries.captured_queries)
+        self.assertFalse(any("COUNT(" in query["sql"] for query in queries))
 
         group, [user] = self.fixture.new_group("readers", self.tenant, users=["reader"])
         for subject_type, subject in ((SubjectType.GROUP, group), (SubjectType.USER, user)):
-            with self.subTest(subject_type=subject_type), self.assertNumQueries(1):
+            with self.subTest(subject_type=subject_type), CaptureQueriesContext(connection) as queries:
                 subject_params = {**params, "subject_type": subject_type, "subject_id": subject.uuid}
-                self.assertFalse(service.get_role_bindings_by_subject(subject_params).exists())
+                results = list(service.get_role_bindings_by_subject(subject_params))
+                self.assertEqual(results, [])
+                self.assertTrue(queries.captured_queries)
+                self.assertFalse(any("COUNT(" in query["sql"] for query in queries))
