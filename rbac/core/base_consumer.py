@@ -551,7 +551,7 @@ class ConsumerBatched:
             raise TypeError(f"Expected batch_timeout_sec to be an int or a float, but got: {self.batch_timeout_sec!r}")
 
         if self.batch_timeout_sec <= 0:
-            raise TypeError(f"Expected batch_timeout_sec to be positive, but got: {self.batch_timeout_sec}")
+            raise ValueError(f"Expected batch_timeout_sec to be positive, but got: {self.batch_timeout_sec}")
 
 
 @dataclass(frozen=True)
