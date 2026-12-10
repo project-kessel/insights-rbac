@@ -15,8 +15,8 @@ from core.kafka_consumer import RBACKafkaConsumer
 from django.core.management import BaseCommand
 from management.principal.cleaner import PrincipalKafkaConsumer
 from prometheus_client import start_http_server
-from sentry_sdk.integrations.logging import LoggingIntegration
 
+from rbac.glitchtip import initialize_glitchtip
 from rbac.sentry_kafka_filter import (  # noqa: F401 - re-exported for tests
     KAFKA_BENIGN_SIGNATURES,
     STORM_THRESHOLD,
@@ -32,20 +32,6 @@ from rbac.sentry_kafka_filter import (  # noqa: F401 - re-exported for tests
 )
 
 logger = logging.getLogger(__name__)
-
-
-def _configure_sentry_integrations():
-    """Configure Sentry integrations for the consumer.
-
-    Returns:
-        list: List of Sentry integrations to use.
-    """
-    return [
-        LoggingIntegration(
-            level=logging.INFO,  # Capture info and above as breadcrumbs
-            event_level=logging.ERROR,  # Send errors as events
-        )
-    ]
 
 
 @dataclass(frozen=True)
@@ -80,12 +66,7 @@ def _set_sentry_consumer_context(config: _SentryConfig):
 def initialize_consumer_sentry(config: _SentryConfig):
     """Initialize Sentry/Glitchtip SDK for the consumer with consumer-specific tags.
 
-    This is separate from the main Django settings initialization to allow
-    consumer-specific configuration (tags, integrations).
-
-    Note: The return value indicates whether initialization was successful,
-    but the consumer will continue to run even if Sentry initialization fails.
-    Sentry is optional monitoring - not a hard requirement for consumer operation.
+    The consumer continues to run if monitoring initialization fails.
     """
     glitchtip_dsn = os.getenv("GLITCHTIP_DSN", "")
     if not glitchtip_dsn:
@@ -94,12 +75,10 @@ def initialize_consumer_sentry(config: _SentryConfig):
 
     try:
         # Initialize Sentry with consumer-specific configuration
-        sentry_sdk.init(
-            dsn=glitchtip_dsn,
-            integrations=_configure_sentry_integrations(),
+        initialize_glitchtip(
+            glitchtip_dsn,
             environment=os.getenv("ENV_NAME", "unknown"),
             release=os.getenv("GIT_COMMIT", "unknown"),
-            before_send=_filter_kafka_benign_events,
         )
 
         _set_sentry_consumer_context(config)
