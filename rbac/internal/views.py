@@ -4970,7 +4970,8 @@ def update_tenant_v2_opt_in(request, org_id: str):
             DefaultGroupNotAvailableError,
             RuntimeError,
         ) as e:
-            return JsonResponse({"error": str(e)}, status=status.HTTP_422_UNPROCESSABLE_ENTITY)
+            error_message = str(e) or "Platform default group not available"
+            return JsonResponse({"error": error_message}, status=status.HTTP_422_UNPROCESSABLE_ENTITY)
 
         return JsonResponse({"v2_opted_in": requested_state})
     else:

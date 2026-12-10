@@ -6769,6 +6769,17 @@ class InternalOptInViewsetTests(BaseInternalViewsetTests):
         self.assertEqual(json.loads(response.content), {"error": "Platform roles not available"})
         self.assertFalse(is_v2_opted_in(self.tenant))
 
+    def test_opt_in_missing_default_group_without_message(self):
+        with patch(
+            "management.role_binding.service.RoleBindingService._create_all_default_bindings",
+            side_effect=DefaultGroupNotAvailableError(),
+        ):
+            response = self._patch({"v2_opted_in": True})
+
+        self.assertEqual(response.status_code, status.HTTP_422_UNPROCESSABLE_ENTITY)
+        self.assertEqual(json.loads(response.content), {"error": "Platform default group not available"})
+        self.assertFalse(is_v2_opted_in(self.tenant))
+
     def test_opt_in_missing_workspace(self):
         get_resource_for_scope = RoleBindingService(self.tenant)._get_resource_for_scope
 
