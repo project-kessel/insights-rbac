@@ -1,0 +1,11 @@
+[[source]]
+url = "https://pypi.python.org/simple"
+verify_ssl = true
+name = "pypi"
+
+[packages]
+pre-commit = "==4.7.0"
+tox = "==4.67.13"
+
+[requires]
+python_version = "3.12"

@@ -29,6 +29,7 @@ Please use `make <target>` where <target> is one of:
 --- General Commands ---
   clean                    clean the project directory of any scratch files, bytecode, logs, etc.
   help                     show this message
+  install-tools            install tox and pre-commit in their own environment
   lint                     run linting against the project
   format                   format linting errors found by lint task
   typecheck                run type check
@@ -98,6 +99,12 @@ help:
 
 clean:
 	git clean -fdx -e .idea/ -e *env/
+
+.PHONY: install-tools
+install-tools:
+	PIPENV_IGNORE_VIRTUALENVS=1 PIPENV_VENV_IN_PROJECT=1 PIPENV_PIPFILE="$(CURDIR)/tools/Pipfile" pipenv install --deploy
+
+lint unittest-fast unittest-profile: export PATH := $(CURDIR)/tools/.venv/bin:$(PATH)
 
 lint:
 	tox -elint
