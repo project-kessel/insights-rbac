@@ -27,7 +27,7 @@ sqlparse = "==0.6.1"
 django-extensions = "==4.1"
 ecs-logging = "==2.3.0"
 app-common-python = "==0.3.0"
-sentry-sdk = "==2.73.0"
+sentry-sdk = "==3.0.2"
 psycopg2 = "==2.9.13"
 joserfc = "==1.7.7"
 # Pipenv constrains dev resolution to the production lock. Pin here so both use the same version.
@@ -58,11 +58,13 @@ flake8-import-order = "==0.19.2"
 flake8-quotes = "==3.4.0"
 types-pyyaml = "==6.0.12.20261030"
 flake8 = "==7.5.0"
-pre-commit = "==4.7.0"
 mypy = "==2.4.1"
 psycopg2-binary = "==2.9.13"
 tblib = "*"
-tox = "*"
+
+[scripts]
+pre-commit = "sh -c 'ROOT=\"${PIPENV_PIPFILE%/*}\"; [ -z \"$ROOT\" ] && ROOT=\"$(git rev-parse --show-toplevel 2>/dev/null || pwd)\"; exec \"$ROOT/tools/.venv/bin/pre-commit\" \"$@\"' --"
+tox = "sh -c 'ROOT=\"${PIPENV_PIPFILE%/*}\"; [ -z \"$ROOT\" ] && ROOT=\"$(git rev-parse --show-toplevel 2>/dev/null || pwd)\"; exec \"$ROOT/tools/.venv/bin/tox\" \"$@\"' --"
 
 [requires]
 python_version = "3.12"
