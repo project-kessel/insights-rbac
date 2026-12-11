@@ -54,21 +54,14 @@ from .env import ENVIRONMENT
 
 GLITCHTIP_DSN = os.getenv("GLITCHTIP_DSN", "")
 if GLITCHTIP_DSN:
-    import sentry_sdk
     from sentry_sdk.integrations.django import DjangoIntegration
-    from sentry_sdk.integrations.logging import LoggingIntegration
     from sentry_sdk.integrations.redis import RedisIntegration
 
-    from .sentry_kafka_filter import _filter_kafka_benign_events
+    from .glitchtip import initialize_glitchtip
 
-    sentry_sdk.init(
-        dsn=GLITCHTIP_DSN,
-        integrations=[
-            DjangoIntegration(),
-            RedisIntegration(),
-            LoggingIntegration(level=logging.INFO, event_level=logging.ERROR),
-        ],
-        before_send=_filter_kafka_benign_events,
+    initialize_glitchtip(
+        GLITCHTIP_DSN,
+        integrations=[DjangoIntegration(), RedisIntegration()],
     )
     print("Sentry SDK initialization using Glitchtip was successful!")
 else:
@@ -768,7 +761,6 @@ USE_ROLE_BINDING_VIEW_PERMISSION = ENVIRONMENT.bool("USE_ROLE_BINDING_VIEW_PERMI
 # When True, tenant-level role binding access checks use Kessel instead of org-admin middleware
 KESSEL_TENANT_AUTH_ENABLED = ENVIRONMENT.bool("KESSEL_TENANT_AUTH_ENABLED", default=False)
 READ_ONLY_API_MODE = ENVIRONMENT.bool("READ_ONLY_API_MODE", default=False)
-OCM_V2_ENABLED = ENVIRONMENT.bool("OCM_V2_ENABLED", default=False)
 V2_STRICT_ACCESS_CHECK_FLAG_APPLICATION_NAMES = [
     app.strip()
     for app in ENVIRONMENT.get_value("V2_STRICT_ACCESS_CHECK_FLAG_APPLICATION_NAMES", default="").split(",")

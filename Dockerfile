@@ -1,4 +1,4 @@
-FROM registry.access.redhat.com/hi/python:3.12-fips-builder@sha256:1c1fb119adfb9fbbd72396bdf74eb2eb463a469a2d869aa9cfcbd3951363a10e AS base
+FROM registry.access.redhat.com/hi/python:3.12-fips-builder@sha256:e3a4cd8345396bca3f68846527c8fe3ce14ab0b6a21e310a06afaa7c815de324 AS base
 
 USER root
 

@@ -110,6 +110,21 @@ Env vars: `RBAC_KAFKA_CONSUMER_TOPIC`, `RBAC_KAFKA_CONSUMER_GROUP_ID` (default `
 
 Configured by Clowder (`KAFKA_AUTH` dict with SASL/SSL settings). Falls back to plain `bootstrap_servers` locally. The consumer filters out producer-only configs (`retries`, `acks`, etc.) from shared `KAFKA_AUTH`.
 
+### GlitchTip error reporting
+
+Django and the Kafka consumer initialize the Sentry SDK when `GLITCHTIP_DSN` is set. Both use the shared
+configuration in `rbac/rbac/glitchtip.py`. INFO and higher application logs become breadcrumbs, and ERROR
+and higher application logs generate events. The SDK's standalone log stream is disabled. Both paths filter
+benign Kafka noise, and the consumer adds tags for the component and consumer group.
+
+The shared configuration opts out of automatic user, HTTP body, cookie, queue payload, database query data,
+and GraphQL, GenAI and MCP content collection. It filters sensitive request headers and query parameters,
+redacts sensitive stack locals, and retains exception stack traces for diagnosis. In event extras and
+breadcrumb data, the scrubber replaces the entire value of a sensitive key with `[Filtered]`, including
+keys in nested dictionaries and lists. Matching ignores case and treats hyphens and underscores as equivalent,
+so both `X-Api-Key` and `x_api_key` are redacted. Containers at the SDK's serialization depth limit are
+redacted as a whole because converting them to text would hide their field names from the scrubber.
+
 ## 4. Kessel Inventory API (gRPC) -- Access Checks
 
 Two access check patterns in `management/permissions/workspace_inventory_access.py`:
@@ -199,7 +214,6 @@ Env vars: `READ_YOUR_WRITES_WORKSPACE_ENABLED`, `READ_YOUR_WRITES_CHANNEL`, `REA
 | Flag | Default | Effect |
 |------|---------|--------|
 | `V2_APIS_ENABLED` | `False` | Registers v2 URL routes |
-| `OCM_V2_ENABLED` | `False` | Fallback setting for V2-backed OCM integration reads |
 | `KAFKA_ENABLED` | `False` | Enables Kafka producer/consumer |
 | `NOTIFICATIONS_ENABLED` | `False` | Enables custom resource notifications |
 | `NOTIFICATIONS_RH_ENABLED` | `False` | Enables RH system notifications |
@@ -211,34 +225,22 @@ Env vars: `READ_YOUR_WRITES_WORKSPACE_ENABLED`, `READ_YOUR_WRITES_CHANNEL`, `REA
 | `KAFKA_PRINCIPAL_CLEANUP_BOP_BATCH_SIZE` | `100` | Max Kafka messages per BOP lookup (user_ids deduped within each batch; each message still applies DB) |
 | `READ_YOUR_WRITES_WORKSPACE_ENABLED` | `False` | Enables workspace create blocking |
 
-The Unleash flag `rbac.ocm-v2.enabled` is evaluated globally, without organization context,
-with `OCM_V2_ENABLED` as its environment fallback. An existing Unleash flag result takes
-precedence over the fallback. It is independent of workspace flags and persistent V2 write
-activation. When disabled, roles-for-group delegates
-to the existing V1 view. When enabled, it reads V2 bindings and preserves the V1 response contract.
-Built-in default groups expose seeded children of platform roles. External role metadata and
-legacy names and display names use the optional `v1_source` link; V2-native roles use their own
-name for both fields. Name filtering and ordering use the same integration name. These mappings
-leave stored V2 names unchanged. V2-native roles return null external metadata. Role assignment
-lookup never uses V1 policies.
+### OCM integration reads
 
-Use an all-or-nothing Unleash strategy, without per-org constraints or percentage rollout.
-Coordinate the cutover with the OCM team and enable the flag only after both integration changes
-are deployed and bindings are populated for all affected tenants. Verify OCM seeded roles retain
-their `v1_source` links so integration names match V1 names.
-The roles-for-group V2 response always includes `accessCount`, as required by the integration
-contract; the legacy group query currently omits that field. The principal-specific roles endpoint remains on V1.
+`/_private/api/v1/integrations/tenant/?modified_only=true` includes tenants with at least
+one non-system group or custom V2 role. Seeded and platform V2 roles are excluded from
+the role check.
 
-### Modified-tenants and OCM V2
+`/_private/api/v1/integrations/tenant/{org_id}/groups/{uuid}/roles/` reads V2 role
+bindings and returns the existing paginated integration response, including `accessCount`.
+Built-in default groups expose the seeded children of platform roles. Roles with a
+`v1_source` use the linked role's legacy name, display name, and external metadata.
+V2-native roles return their name as both `name` and `display_name`, with null external metadata.
+Name filtering and ordering use the name returned by the integration. The
+principal-specific group roles endpoint continues to read V1 assignments.
 
-The same global flag controls `/_private/api/v1/integrations/tenant/?modified_only=true`.
-When disabled, it detects tenants with non-system V1 roles or non-system groups. When
-enabled, it detects tenants with custom V2 roles or non-system groups. Seeded and platform
-V2 roles do not count as modifications. Both endpoints use `is_ocm_v2_enabled_global()`.
-
-`OCM_V2_ENABLED` defaults to `False` and is used when the Unleash client is unavailable
-or cannot provide a flag result. A cached Unleash result still takes precedence during
-network failures. The ClowdApp parameter exposes this fallback through app-interface.
+After deploying [RHCLOUD-47382](https://redhat.atlassian.net/browse/RHCLOUD-47382),
+retire the `rbac.ocm-v2.enabled` Unleash flag in stage and production.
 
 ## 12. Prometheus Metrics Conventions
 
@@ -251,3 +253,45 @@ All external service calls are instrumented. Follow these patterns:
 - V2 API usage: `rbac_v2_api_requests_total` (counter with endpoint, method, status labels), `rbac_v2_api_request_duration_seconds` (histogram with endpoint, method labels)
 - API migration tracking: `rbac_api_migration_requests_total` (counter with api_version, client_id, user_agent, method labels)
 - JWKS retrieval retries: `rbac_jwks_request_retries_total` (counter; incremented for each transient failure retried while fetching OIDC configuration or JWKS). The Operations Grafana dashboard shows its five-minute retry rate in the IT Service row.
+
+## 13. Clowder workload settings
+
+### Pre-change observations
+
+Only the worker setup init container had an explicit `resources` block in the previous template. The API setup init container already omitted it. The generated production worker init container requested `100m` CPU, matching the main worker. AppSRE observed a recurring `ClowdApp/rbac` patch both with and without the backfill invocation. [Production observation](https://redhat.atlassian.net/browse/RHCLOUD-54039) · [AppSRE review](https://gitlab.cee.redhat.com/service/app-interface/-/merge_requests/220972#note_25804601)
+
+### Template intent and configuration
+
+The RBAC template targets `cloud.redhat.com/v1alpha1`. The field support below comes from the installed production schema cached on 2026-12-04. [RBAC template](../deploy/rbac-clowdapp.yml)
+
+| Setting | Intent | What the template expresses |
+| --- | --- | --- |
+| Worker init resources | Request `500m` CPU for migrations and seeding, with CPU and memory sized independently of the main worker. [Original resource request](https://github.com/project-kessel/insights-rbac/pull/1141) | The schema lacks per-init-container `resources`. The template omits the field. The direct Clowder issue link for init resources is pending. |
+| Pod security | Run the worker, scheduler, API and both consumers as non-root, disable privilege escalation, use a read-only root filesystem and `RuntimeDefault` seccomp, and drop all capabilities. [RBAC hardening requirement](https://redhat.atlassian.net/browse/RHCLOUD-49998) | The schema lacks pod and container `securityContext` fields for these workloads. The direct Clowder issue link for security contexts is pending. |
+| Kafka consumers | Set a fixed replica count independently for relations and principals. Zero disables that consumer. | In `spec.deployments[].replicas`, the relations consumer uses `RBAC_KAFKA_CONSUMER_REPLICAS` and the principals consumer uses `RBAC_PRINCIPAL_CONSUMER_REPLICAS`. The template specifies no autoscaling bounds for either. |
+| Postgres exporter | Serve database metrics on port `9000` for Prometheus. | The template sets `--web.listen-address=:9000` and omits `podSpec.ports` and `webServices.metrics.enabled`. The schema describes the metrics web service as automatically enabled. |
+
+The template no longer accepts `INIT_WORKER_CPU_REQUEST` or `INIT_WORKER_CPU_LIMIT`. Both stage targets in app-interface revision `0d125129051` pass `INIT_WORKER_MEMORY_REQUEST=512Mi` and `INIT_WORKER_MEMORY_LIMIT=2Gi`. The template accepts these deprecated memory parameters for compatibility. Changing either value has no effect on the rendered ClowdApp. Remove both overrides from app-interface before retiring their template declarations. [Deployment parameters](https://gitlab.cee.redhat.com/service/app-interface/-/blob/0d12512905134d46147d14271830d66a8fdcb256/data/services/insights/rbac/deploy-clowder.yml)
+
+The following replica counts come from local renders using the same app-interface revision.
+
+| Namespace | Cluster | Relations replicas | Principals replicas |
+| --- | --- | ---: | ---: |
+| `rbac-stage` | `crcs02ue1` | 1 | 1 |
+| `rbac-stage` | `hccs01ue1` | 0 | 0 |
+| `rbac-prod` | `crcp01ue1` | 1 | 1 |
+| `rbac-prod` | `hccp01ue1` | 0 | 1 |
+
+In `rbac-stage`, the `rbac-postgres-exporter` PodMonitor selects Pods labeled `pod=rbac-rbac-postgres-exporter`. Its endpoint specifies port name `metrics`, path `/metrics`, a five-minute interval and a 30-second timeout. [Stage PodMonitor](https://gitlab.cee.redhat.com/service/app-interface/-/blob/5159ce3bdc6a7ce7dc956141fcaf7ce6cdf7077c/resources/insights-stage/rbac-stage/postgres-exporter.podmonitor.yml)
+
+### Post-change verification
+
+**Pending rollout-owner evidence.** The review record for template revision `3419212a` contains no post-reconciliation observations. The outstanding results belong on the RBAC rollout issue with the deployed revision, cluster, namespace and observation time. The rollout owner also needs to identify the Clowder issue for each of the two API gaps above. [RHCLOUD-54039](https://redhat.atlassian.net/browse/RHCLOUD-54039)
+
+| Check | Outstanding evidence |
+| --- | --- |
+| Init resources | For the setup init container in each of `rbac-worker-service` and `rbac-service`, record CPU and memory requests and limits from the reconciled Deployment and admitted Pod. Record absent values explicitly and compare the worker’s CPU request with the `500m` intent. |
+| Effective security | For each of the five workloads, record the effective value of each control in the generated Deployment and admitted Pod, including init containers. Identify the controller or admission policy responsible where verified. Record any missing control or scaled-to-zero workload with no Pod to inspect. |
+| Stage readiness and scaling | The `rbac-service` rollout result. For each consumer separately, the Deployment’s desired and ready counts, rollout result when enabled, and the min/max bounds of any targeting HPA or KEDA ScaledObject (or confirmed absence of an autoscaler). |
+| Exporter discovery and scrape | The selected Pod’s name and whether it declares a container port named `metrics` on `9000`. The Prometheus target’s `job` and `instance`, last successful scrape time, `up == 1` and a recent `pg_up == 1` sample from that same target. |
+| AppSRE reconciliation | A dry-run link or output for the deployed template revision against reconciled live state, showing whether any reviewed field still produces a `ClowdApp/rbac` diff. |
