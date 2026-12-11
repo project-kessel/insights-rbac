@@ -25,7 +25,9 @@ from typing import Iterable, Self
 from django.conf import settings
 from django.db.models import QuerySet
 from management.models import Role, Workspace
-from management.permission.model import PermissionValue
+from management.permission.model import Permission, PermissionValue
+from management.permission.scope_model import PermissionScopeState
+from management.role.v2_exceptions import PermissionsNotFoundError
 from migration_tool.models import V2boundresource
 
 from api.models import Tenant
@@ -366,6 +368,29 @@ class ConfiguredImplicitResourceService(ImplicitResourceService):
             self._direct_scope_for_permission(parsed),
             *self._subsumed_scopes_for_permission(parsed),
         }
+
+
+class DatabaseImplicitResourceService(ImplicitResourceService):
+    """An ImplicitResourceService that uses PermissionScopeState to determine scopes."""
+
+    def _state_for(self, permission: str) -> PermissionScopeState:
+        scope_state = PermissionScopeState.objects.filter(permission__permission=permission).first()
+
+        if scope_state is None:
+            if Permission.objects.filter(permission=permission).exists():
+                raise RuntimeError(f"Scope state does not exist for permission: {permission}")
+            else:
+                raise PermissionsNotFoundError([permission])
+
+        return scope_state
+
+    def is_explicitly_scoped(self, permission: str) -> bool:
+        """See ImplicitResourceService.is_explicitly_scoped."""
+        return self._state_for(permission).is_explicitly_scoped
+
+    def all_scopes_for_permission(self, permission: str) -> set[Scope]:
+        """See ImplicitResourceService.all_scopes_for_permission."""
+        return {Scope(s) for s in self._state_for(permission).scopes}
 
 
 SCOPE_RESOURCE_TYPE: dict[Scope, str] = {

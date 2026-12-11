@@ -371,9 +371,10 @@ def seed_roles(force_create_relationships=False, force_update_relationships=Fals
             migrate_role_scope_if_changed(role)
 
 
-def _update_permission_scope_state(
+def update_permission_scope_state(
     permission: Permission, new_scope_version: int, resource_service: ImplicitResourceService
 ) -> bool:
+    """Update a Permissions's scope state using the provided ImplicitResourceService, if it has changed."""
     previous_scope_state = PermissionScopeState.objects.select_for_update().filter(permission=permission).first()
 
     new_scopes = resource_service.all_scopes_for_permission(permission.permission)
@@ -443,7 +444,7 @@ def seed_permissions():
                                 logger.info(f"Created permission {permission.permission}.")
                             current_permission_ids.add(permission.id)
 
-                            if _update_permission_scope_state(
+                            if update_permission_scope_state(
                                 permission=permission,
                                 new_scope_version=new_scope_version,
                                 resource_service=resource_service,

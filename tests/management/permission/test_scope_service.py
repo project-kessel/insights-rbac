@@ -21,15 +21,20 @@ Tests for permission scope functionality.
 from collections.abc import Iterable
 from typing import Tuple
 
+from django.db import transaction
 from django.test import TestCase, override_settings
 from management.models import Permission, Role
+from management.permission.model import PermissionValue
+from management.permission.scope_model import GlobalScopeState
 from management.permission.scope_service import (
     ConfiguredImplicitResourceService,
+    DatabaseImplicitResourceService,
     ImplicitResourceService,
     PermissionScopeCache,
     Scope,
     scopes_for_resource_type,
 )
+from management.role.definer import update_permission_scope_state
 
 from api.models import Tenant
 from .test_model import INVALID_PERMISSIONS_V1
@@ -1083,3 +1088,76 @@ class AllScopeSettingsTest(TestCase):
             with self.subTest(setting=setting):
                 with override_settings(ALL_SCOPE_PERMISSIONS=setting):
                     self.assertRaises(ValueError, ConfiguredImplicitResourceService.from_settings)
+
+
+class DatabaseServiceTest(TestCase):
+    _permissions = [
+        "rbac:*:*",
+        "rbac:resource:*",
+        "rbac:*:verb",
+        "rbac:resource:verb",
+        "inventory:*:*",
+        "inventory:resource:*",
+        "inventory:*:verb",
+        "inventory:resource:verb",
+        "another_app:resource:verb",
+    ]
+
+    def setUp(self):
+        super().setUp()
+        self._public_tenant = Tenant.objects.get(tenant_name="public")
+
+    @transaction.atomic
+    def _sync_permissions(self, canonical_service: ImplicitResourceService):
+        new_version = GlobalScopeState.get_latest_version(for_update=True) + 1
+
+        for permission_str in self._permissions:
+            parsed = PermissionValue.parse_v1(permission_str)
+
+            permission, _ = Permission.objects.get_or_create(
+                tenant=self._public_tenant,
+                permission=parsed.v1_string(),
+            )
+
+            update_permission_scope_state(
+                permission=permission,
+                new_scope_version=new_version,
+                resource_service=canonical_service,
+            )
+
+        GlobalScopeState.set_latest_version(new_version)
+
+    def test_sync(self):
+        """Test that DatabaseImplicitResourceService is consistent with ConfiguredImplicitResourceService."""
+        database_service = DatabaseImplicitResourceService()
+
+        for tenant_permission in self._permissions:
+            for root_permission in self._permissions:
+                for default_permission in self._permissions:
+                    if len({tenant_permission, root_permission, default_permission}) < 3:
+                        # Can't pass overlapping permissions to ConfiguredImplicitResourceService.
+                        continue
+
+                    with self.subTest(
+                        tenant_permission=tenant_permission,
+                        root_permission=root_permission,
+                        default_permission=default_permission,
+                    ):
+                        canonical_service = ConfiguredImplicitResourceService(
+                            tenant_scope_permissions=[tenant_permission],
+                            root_scope_permissions=[root_permission],
+                            default_scope_permissions=[default_permission],
+                        )
+
+                        self._sync_permissions(canonical_service)
+
+                        for permission in self._permissions:
+                            self.assertEqual(
+                                database_service.all_scopes_for_permission(permission),
+                                canonical_service.all_scopes_for_permission(permission),
+                            )
+
+                            self.assertEqual(
+                                database_service.is_explicitly_scoped(permission),
+                                canonical_service.is_explicitly_scoped(permission),
+                            )
