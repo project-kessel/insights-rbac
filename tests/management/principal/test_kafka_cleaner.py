@@ -21,7 +21,10 @@ import time
 import uuid
 from functools import partial
 from time import sleep
+from typing import Iterable
 from unittest.mock import MagicMock, Mock, patch
+
+from kafka.coordinator import consumer
 
 from core.base_consumer import RebalanceListener, RetryConfig
 from django.test import override_settings
@@ -357,7 +360,11 @@ class PrincipalKafkaTests(IdentityRequest):
         self.group = Group(name="groupA", tenant=self.tenant)
         self.group.save()
 
-    def _make_consumer(self, dry_run: bool = False, partitions: int = 1) -> PrincipalKafkaConsumer:
+        self._consumer_constructor_mock = self.enterContext(patch("core.base_consumer.KafkaConsumer"))
+
+    def _make_consumer(
+        self, messages: Iterable[Mock], partitions: int = 1, dry_run: bool = False
+    ) -> PrincipalKafkaConsumer:
         consumer = PrincipalKafkaConsumer(
             retry_config=RetryConfig(
                 operation_max_retries=3,
@@ -367,17 +374,22 @@ class PrincipalKafkaTests(IdentityRequest):
             dry_run=dry_run,
         )
 
-        consumer._on_partitions_assigned([TopicPartition(consumer.topic, p) for p in range(partitions)])
+        partitions = [TopicPartition(consumer.topic, p) for p in range(partitions)]
+
+        def consumer_iter():
+            consumer._on_partitions_assigned(list(partitions))
+            yield from messages
+
+        def make_internal_consumer(*args, **kwargs):
+            internal_consumer = MagicMock()
+            internal_consumer.__iter__.return_value = consumer_iter()
+            internal_consumer.assignment.return_value = set(partitions)
+
+            return internal_consumer
+
+        self._consumer_constructor_mock.side_effect = make_internal_consumer
 
         return consumer
-
-    def _make_internal_consumer_mock(self, messages):
-        messages = list(messages)
-
-        mock = MagicMock()
-        mock.__iter__.return_value = iter(messages)
-        mock.assignment.return_value = {TopicPartition(topic=m.topic, partition=m.partition) for m in messages}
-        return mock
 
     def _assert_committed(self, commit_mock, expected_offsets: dict[int, int]):
         self.assertEqual(commit_mock.call_count, 1)
@@ -415,39 +427,29 @@ class PrincipalKafkaTests(IdentityRequest):
             {"message_type": "principal", "status": "success"},
         )
 
-    @patch("core.base_consumer.KafkaConsumer")
     @patch("management.principal.cleaner.settings.KAFKA_PRINCIPAL_CLEANUP_TOPIC", "test-topic")
-    def test_principal_cleanup_none(self, consumer_mock):
+    def test_principal_cleanup_none(self):
         """Test that we can run a principal clean up with no messages."""
         before = self._get_success_metric()
 
-        # Mock consumer with no messages
-        consumer_instance = MagicMock()
-        consumer_instance.__iter__.return_value = iter([])
-        consumer_mock.return_value = consumer_instance
-
-        self._make_consumer().start_consuming()
+        consumer = self._make_consumer(messages=[])
+        consumer.start_consuming()
 
         after = self._get_success_metric()
         self.assertTrue(before == after or before is None and after is None)
-        consumer_instance.close.assert_called_once()
+        consumer.consumer.close.assert_called_once()
 
-    @patch("core.base_consumer.KafkaConsumer")
     @patch("management.principal.cleaner.settings.KAFKA_PRINCIPAL_CLEANUP_TOPIC", "test-topic")
     @patch("management.principal.cleaner.settings.SA_NAME", "test-rbac-service")
     @patch("management.principal.cleaner.settings.ENV_NAME", "ephemeral-pr-123")
-    def test_consumer_group_id_includes_environment(self, consumer_mock):
+    def test_consumer_group_id_includes_environment(self):
         """Test that consumer group ID includes ENV_NAME to prevent cross-environment interference."""
         # Mock consumer
-        consumer_instance = MagicMock()
-        consumer_instance.__iter__.return_value = iter([])
-        consumer_mock.return_value = consumer_instance
-
-        self._make_consumer().start_consuming()
+        consumer = self._make_consumer(messages=[])
+        consumer.start_consuming()
 
         # Verify KafkaConsumer was called with group_id containing both SA_NAME and ENV_NAME
-        consumer_mock.assert_called_once()
-        call_kwargs = consumer_mock.call_args[1]  # Get keyword arguments
+        call_kwargs = self._consumer_constructor_mock.call_args[1]  # Get keyword arguments
         self.assertIn("group_id", call_kwargs)
         group_id = call_kwargs["group_id"]
 
@@ -462,18 +464,13 @@ class PrincipalKafkaTests(IdentityRequest):
         # Verify it includes the topic discriminator
         self.assertIn("principal-cleanup", group_id)
 
-    @patch("core.base_consumer.KafkaConsumer")
     @patch("management.principal.cleaner.settings.KAFKA_PRINCIPAL_CLEANUP_TOPIC", "test-topic")
-    def test_consumer_targets_it_managed_cluster(self, consumer_mock):
+    def test_consumer_targets_it_managed_cluster(self):
         """The cleanup consumer connects to the IT-managed cluster, not the Clowder one."""
-        consumer_instance = MagicMock()
-        consumer_instance.__iter__.return_value = iter([])
-        consumer_mock.return_value = consumer_instance
+        self._make_consumer(messages=[]).start_consuming()
 
-        self._make_consumer().start_consuming()
-
-        consumer_mock.assert_called_once()
-        call_kwargs = consumer_mock.call_args[1]
+        self._consumer_constructor_mock.assert_called_once()
+        call_kwargs = self._consumer_constructor_mock.call_args[1]
         self.assertEqual(
             call_kwargs["bootstrap_servers"],
             ["it-broker-1:9096", "it-broker-2:9096"],
@@ -485,15 +482,14 @@ class PrincipalKafkaTests(IdentityRequest):
         # ...but producer-only configs are stripped so KafkaConsumer does not reject them.
         self.assertNotIn("retries", call_kwargs)
 
-    @patch("core.base_consumer.KafkaConsumer")
     @patch("management.principal.cleaner.settings.KAFKA_PRINCIPAL_CLEANUP_TOPIC", "test-topic")
     @override_settings(KAFKA_CLUSTERS={})
-    def test_consumer_errors_when_it_managed_unconfigured(self, consumer_mock):
+    def test_consumer_errors_when_it_managed_unconfigured(self):
         """With no IT-managed cluster configured, the consumer safely no-ops (no Clowder fallback)."""
         with self.assertRaises(RuntimeError):
-            self._make_consumer()
+            self._make_consumer(messages=[])
 
-        consumer_mock.assert_not_called()
+        self._consumer_constructor_mock.assert_not_called()
 
     @patch(
         "management.principal.proxy.PrincipalProxy._request_principals",
@@ -503,9 +499,8 @@ class PrincipalKafkaTests(IdentityRequest):
         },
     )
     @patch("management.group.model.AccessCache")
-    @patch("core.base_consumer.KafkaConsumer")
     @patch("management.principal.cleaner.settings.KAFKA_PRINCIPAL_CLEANUP_TOPIC", "test-topic")
-    def test_cleanup_principal_in_or_not_in_group(self, consumer_mock, cache_class, proxy_mock):
+    def test_cleanup_principal_in_or_not_in_group(self, cache_class, proxy_mock):
         """Test that we can run a principal clean up on a tenant with a principal in a group."""
         principal_name = "principal-test"
         self.principal = Principal(username=principal_name, tenant=self.tenant, user_id="56780000")
@@ -517,13 +512,10 @@ class PrincipalKafkaTests(IdentityRequest):
 
         # Mock consumer with one message
         mock_message = create_mock_kafka_message(KAFKA_MESSAGE_BODY)
-        consumer_instance = MagicMock()
-        consumer_instance.__iter__.return_value = iter([mock_message])
-        consumer_mock.return_value = consumer_instance
 
         cache_mock = MagicMock()
         cache_class.return_value = cache_mock
-        self._make_consumer().start_consuming()
+        self._make_consumer(messages=[mock_message]).start_consuming()
 
         after = self._get_success_metric()
         self.assertFalse(Principal.objects.filter(username=principal_name).exists())
@@ -536,8 +528,7 @@ class PrincipalKafkaTests(IdentityRequest):
         self.principal = Principal(username=principal_name, tenant=self.tenant, user_id="56780000")
         self.principal.save()
 
-        consumer_instance.__iter__.return_value = iter([mock_message])
-        self._make_consumer().start_consuming()
+        self._make_consumer(messages=[mock_message]).start_consuming()
         self.assertFalse(Principal.objects.filter(username=principal_name).exists())
 
     @patch(
@@ -547,24 +538,19 @@ class PrincipalKafkaTests(IdentityRequest):
             "data": [],
         },
     )
-    @patch("core.base_consumer.KafkaConsumer")
     @patch("management.principal.cleaner.settings.KAFKA_PRINCIPAL_CLEANUP_TOPIC", "test-topic")
-    def test_cleanup_principal_does_not_exist(self, consumer_mock, proxy_mock):
+    def test_cleanup_principal_does_not_exist(self, proxy_mock):
         """Test that can run a principal clean up with a principal does not exist."""
         principal_name = "principal-keep"
         self.principal = Principal(username=principal_name, tenant=self.tenant)
         self.principal.save()
 
         mock_message = create_mock_kafka_message(KAFKA_MESSAGE_BODY)
-        consumer_instance = MagicMock()
-        consumer_instance.__iter__.return_value = iter([mock_message])
-        consumer_mock.return_value = consumer_instance
 
-        self._make_consumer().start_consuming()
+        self._make_consumer(messages=[mock_message]).start_consuming()
         self.assertTrue(Principal.objects.filter(username=principal_name).exists())
 
-        consumer_instance.__iter__.return_value = iter([create_mock_kafka_message(KAFKA_MESSAGE_SPECIAL)])
-        self._make_consumer().start_consuming()
+        self._make_consumer(messages=[create_mock_kafka_message(KAFKA_MESSAGE_SPECIAL)]).start_consuming()
         # Verify second message processing also doesn't delete the existing principal
         self.assertTrue(Principal.objects.filter(username=principal_name).exists())
 
@@ -586,24 +572,22 @@ class PrincipalKafkaTests(IdentityRequest):
             ],
         },
     )
-    @patch("core.base_consumer.KafkaConsumer")
     @patch("management.principal.cleaner.settings.KAFKA_PRINCIPAL_CLEANUP_TOPIC", "test-topic")
     @override_settings(PRINCIPAL_CLEANUP_UPDATE_ENABLED_KAFKA=True)
-    def test_principal_creation_event_updates_existing_principal(self, consumer_mock, proxy_mock):
+    def test_principal_creation_event_updates_existing_principal(self, proxy_mock):
         """Test that we can run principal creation event."""
         public_tenant = Tenant.objects.get(tenant_name="public")
         Group.objects.create(name="default", platform_default=True, tenant=public_tenant)
 
         mock_message = create_mock_kafka_message(KAFKA_MESSAGE_CREATION)
-        consumer_instance = MagicMock()
-        consumer_instance.__iter__.return_value = iter([mock_message])
-        consumer_mock.return_value = consumer_instance
 
         tenant = Tenant.objects.get(org_id="17685860")
         Principal.objects.create(tenant=tenant, username="principal-test")
-        self._make_consumer().start_consuming()
 
-        consumer_instance.close.assert_called_once()
+        consumer = self._make_consumer(messages=[mock_message])
+        consumer.start_consuming()
+
+        consumer.consumer.close.assert_called_once()
         self.assertTrue(Tenant.objects.filter(org_id="17685860").exists())
         self.assertTrue(Principal.objects.filter(user_id=self.principal_user_id).exists())
 
@@ -612,9 +596,8 @@ class PrincipalKafkaTests(IdentityRequest):
         return_value={"status_code": 200, "data": []},
     )
     @patch("management.principal.cleaner.retrieve_user_info_kafka")
-    @patch("core.base_consumer.KafkaConsumer")
     @patch("management.principal.cleaner.settings.KAFKA_PRINCIPAL_CLEANUP_TOPIC", "test-topic")
-    def test_failure_processing_message(self, consumer_mock, retrieve_user_mock, proxy_mock):
+    def test_failure_processing_message(self, retrieve_user_mock, proxy_mock):
         """Test failure handling when processing message."""
         principal_name = "principal-test"
         principal = Principal.objects.create(username=principal_name, tenant=self.tenant)
@@ -626,13 +609,10 @@ class PrincipalKafkaTests(IdentityRequest):
         success_before = self._get_success_metric()
 
         mock_message = create_mock_kafka_message(KAFKA_MESSAGE_BODY)
-        consumer_instance = MagicMock()
-        consumer_instance.__iter__.return_value = iter([mock_message])
-        consumer_mock.return_value = consumer_instance
 
         retrieve_user_mock.side_effect = RuntimeError("Something went wrong")
 
-        consumer = self._make_consumer()
+        consumer = self._make_consumer(messages=[mock_message])
 
         with self.assertRaises(RuntimeError):
             consumer.start_consuming()
@@ -652,9 +632,8 @@ class PrincipalKafkaTests(IdentityRequest):
             "data": [],
         },
     )
-    @patch("core.base_consumer.KafkaConsumer")
     @patch("management.principal.cleaner.settings.KAFKA_PRINCIPAL_CLEANUP_TOPIC", "test-topic")
-    def test_dry_run_mode_does_not_modify_database(self, consumer_mock, proxy_mock):
+    def test_dry_run_mode_does_not_modify_database(self, proxy_mock):
         """Test that dry-run mode processes messages but doesn't modify the database."""
         principal_name = "principal-test-dry-run"
         self.principal = Principal(username=principal_name, tenant=self.tenant, user_id="56780000")
@@ -668,13 +647,10 @@ class PrincipalKafkaTests(IdentityRequest):
 
         # Mock consumer with one message (inactive user)
         mock_message = create_mock_kafka_message(KAFKA_MESSAGE_BODY)
-        consumer_instance = MagicMock()
-        consumer_instance.__iter__.return_value = iter([mock_message])
-        consumer_mock.return_value = consumer_instance
 
         # Run in dry-run mode
         before_dry_run = REGISTRY.get_sample_value("rbac_principal_consumer_dry_run_messages_total") or 0
-        self._make_consumer(dry_run=True).start_consuming()
+        self._make_consumer(dry_run=True, messages=[mock_message]).start_consuming()
         after_dry_run = REGISTRY.get_sample_value("rbac_principal_consumer_dry_run_messages_total") or 0
 
         # Dry-run must not call BOP (payload-only validation)
@@ -701,16 +677,12 @@ class PrincipalKafkaTests(IdentityRequest):
         },
     )
     @patch("management.principal.cleaner.RBACProducer")
-    @patch("core.base_consumer.KafkaConsumer")
     @patch("management.principal.cleaner.settings.KAFKA_PRINCIPAL_CLEANUP_TOPIC", "test-topic")
     @patch("management.principal.cleaner.settings.KAFKA_PRINCIPAL_CLEANUP_DLQ_TOPIC", "test-dlq-topic")
-    def test_dry_run_mode_handles_errors_gracefully(self, consumer_mock, dlq_producer_mock, proxy_mock):
+    def test_dry_run_mode_handles_errors_gracefully(self, dlq_producer_mock, proxy_mock):
         """Test that dry-run mode sends malformed messages to DLQ for inspection."""
         # Mock consumer with malformed message
         mock_message = create_mock_kafka_message(b'{"invalid": "json without required fields"}')
-        consumer_instance = MagicMock()
-        consumer_instance.__iter__.return_value = iter([mock_message])
-        consumer_mock.return_value = consumer_instance
 
         # Mock DLQ producer
         mock_dlq_instance = MagicMock()
@@ -718,7 +690,7 @@ class PrincipalKafkaTests(IdentityRequest):
 
         # Run in dry-run mode
         before_errors = REGISTRY.get_sample_value("rbac_principal_consumer_dry_run_errors_total") or 0
-        self._make_consumer(dry_run=True).start_consuming()
+        self._make_consumer(dry_run=True, messages=[mock_message]).start_consuming()
         after_errors = REGISTRY.get_sample_value("rbac_principal_consumer_dry_run_errors_total") or 0
 
         # Verify error metric was incremented
@@ -745,18 +717,12 @@ class PrincipalKafkaTests(IdentityRequest):
         },
     )
     @patch("management.principal.cleaner.RBACProducer")
-    @patch("core.base_consumer.KafkaConsumer")
     @patch("management.principal.cleaner.settings.KAFKA_PRINCIPAL_CLEANUP_TOPIC", "test-topic")
     @patch("management.principal.cleaner.settings.KAFKA_PRINCIPAL_CLEANUP_DLQ_TOPIC", "test-dlq-topic")
-    def test_dry_run_mode_handles_transient_errors(
-        self, consumer_mock, dlq_producer_mock, proxy_mock, retrieve_user_mock
-    ):
+    def test_dry_run_mode_handles_transient_errors(self, dlq_producer_mock, proxy_mock, retrieve_user_mock):
         """Test that dry-run mode does NOT send transient errors to DLQ."""
         # Mock consumer with valid message
         mock_message = create_mock_kafka_message(KAFKA_MESSAGE_BODY)
-        consumer_instance = MagicMock()
-        consumer_instance.__iter__.return_value = iter([mock_message])
-        consumer_mock.return_value = consumer_instance
 
         # Mock DLQ producer
         mock_dlq_instance = MagicMock()
@@ -767,7 +733,7 @@ class PrincipalKafkaTests(IdentityRequest):
 
         # Run in dry-run mode
         before_errors = REGISTRY.get_sample_value("rbac_principal_consumer_dry_run_errors_total") or 0
-        self._make_consumer(dry_run=True).start_consuming()
+        self._make_consumer(dry_run=True, messages=[mock_message]).start_consuming()
         after_errors = REGISTRY.get_sample_value("rbac_principal_consumer_dry_run_errors_total") or 0
 
         # Verify error metric was incremented
@@ -788,9 +754,8 @@ class PrincipalKafkaTests(IdentityRequest):
         },
     )
     @patch("management.principal.cleaner.get_tenant_bootstrap_service")
-    @patch("core.base_consumer.KafkaConsumer")
     @patch("management.principal.cleaner.settings.KAFKA_PRINCIPAL_CLEANUP_TOPIC", "test-topic")
-    def test_kafka_consumer_handles_xml_messages_from_bridge(self, consumer_mock, bootstrap_mock, proxy_mock):
+    def test_kafka_consumer_handles_xml_messages_from_bridge(self, bootstrap_mock, proxy_mock):
         """Test that Kafka consumer can process XML messages from UMB->Kafka bridge."""
         # XML message from UMB bridge (raw UMB message body copied to Kafka)
         xml_message = (
@@ -809,16 +774,13 @@ class PrincipalKafkaTests(IdentityRequest):
         )
 
         mock_message = create_mock_kafka_message(xml_message)
-        consumer_instance = MagicMock()
-        consumer_instance.__iter__.return_value = iter([mock_message])
-        consumer_mock.return_value = consumer_instance
 
         # Mock bootstrap service
         mock_service = MagicMock()
         bootstrap_mock.return_value = mock_service
 
         # Run in normal mode - should parse XML and call update_user
-        self._make_consumer().start_consuming()
+        self._make_consumer(messages=[mock_message]).start_consuming()
 
         # Verify update_user was called (XML message was successfully parsed)
         mock_service.update_user.assert_called()
@@ -831,17 +793,13 @@ class PrincipalKafkaTests(IdentityRequest):
         },
     )
     @patch("management.principal.cleaner.get_tenant_bootstrap_service")
-    @patch("core.base_consumer.KafkaConsumer")
     @patch("management.principal.cleaner.settings.KAFKA_PRINCIPAL_CLEANUP_TOPIC", "test-topic")
-    def test_format_detection_prefers_json_over_xml(self, consumer_mock, bootstrap_mock, proxy_mock):
+    def test_format_detection_prefers_json_over_xml(self, bootstrap_mock, proxy_mock):
         """Test that format detection tries JSON first before XML."""
         # Valid JSON message (should be parsed as JSON, not XML)
         json_message = KAFKA_MESSAGE_BODY.encode("utf-8")
 
         mock_message = create_mock_kafka_message(json_message)
-        consumer_instance = MagicMock()
-        consumer_instance.__iter__.return_value = iter([mock_message])
-        consumer_mock.return_value = consumer_instance
 
         # Mock bootstrap service
         mock_service = MagicMock()
@@ -861,7 +819,7 @@ class PrincipalKafkaTests(IdentityRequest):
                 kafka_retrieve_mock.return_value = mock_user
 
                 # Run in normal mode
-                self._make_consumer().start_consuming()
+                self._make_consumer([mock_message]).start_consuming()
 
                 # Verify JSON retrieval was called (not XML retrieval)
                 kafka_retrieve_mock.assert_called_once()
@@ -875,12 +833,9 @@ class PrincipalKafkaTests(IdentityRequest):
         },
     )
     @patch("management.principal.cleaner.RBACProducer")
-    @patch("core.base_consumer.KafkaConsumer")
     @patch("management.principal.cleaner.settings.KAFKA_PRINCIPAL_CLEANUP_TOPIC", "test-topic")
     @patch("management.principal.cleaner.settings.KAFKA_PRINCIPAL_CLEANUP_DLQ_TOPIC", "test-dlq-topic")
-    def test_transaction_rollback_on_permanent_error_after_partial_db_write(
-        self, consumer_mock, dlq_producer_mock, proxy_mock
-    ):
+    def test_transaction_rollback_on_permanent_error_after_partial_db_write(self, dlq_producer_mock, proxy_mock):
         """Test that transaction is rolled back when permanent error occurs after partial DB writes."""
         # Create a principal that exists in DB
         principal_name = "test-principal-rollback"
@@ -918,12 +873,9 @@ class PrincipalKafkaTests(IdentityRequest):
         )
 
         mock_message = create_mock_kafka_message(malformed_json.encode("utf-8"))
-        consumer_instance = MagicMock()
-        consumer_instance.__iter__.return_value = iter([mock_message])
-        consumer_mock.return_value = consumer_instance
 
         before_dlq = self._get_dlq_metric("unknown")
-        self._make_consumer().start_consuming()
+        self._make_consumer(messages=[mock_message]).start_consuming()
         after_dlq = self._get_dlq_metric("unknown")
 
         # Verify failure metric was incremented
@@ -946,21 +898,18 @@ class PrincipalKafkaTests(IdentityRequest):
         },
     )
     @patch("management.principal.cleaner.get_tenant_bootstrap_service")
-    @patch("core.base_consumer.KafkaConsumer")
     @patch("management.principal.cleaner.settings.KAFKA_PRINCIPAL_CLEANUP_TOPIC", "test-topic")
-    def test_dry_run_mode_does_not_call_update_user(self, consumer_mock, bootstrap_mock, proxy_mock):
+    def test_dry_run_mode_does_not_call_update_user(self, bootstrap_mock, proxy_mock):
         """Test that dry-run mode does not call bootstrap_service.update_user()."""
         # Mock consumer with one message
         mock_message = create_mock_kafka_message(KAFKA_MESSAGE_BODY)
-        consumer_instance = self._make_internal_consumer_mock([mock_message])
-        consumer_mock.return_value = consumer_instance
 
         # Mock bootstrap service
         mock_service = MagicMock()
         bootstrap_mock.return_value = mock_service
 
         # Run in dry-run mode
-        self._make_consumer(dry_run=True).start_consuming()
+        self._make_consumer(dry_run=True, messages=[mock_message]).start_consuming()
 
         # Verify update_user was NOT called
         mock_service.update_user.assert_not_called()
@@ -975,32 +924,27 @@ class PrincipalKafkaTests(IdentityRequest):
         },
     )
     @patch("management.principal.cleaner.get_tenant_bootstrap_service")
-    @patch("core.base_consumer.KafkaConsumer")
     @patch("management.principal.cleaner.settings.KAFKA_PRINCIPAL_CLEANUP_TOPIC", "test-topic")
-    def test_normal_mode_calls_update_user(self, consumer_mock, bootstrap_mock, proxy_mock):
+    def test_normal_mode_calls_update_user(self, bootstrap_mock, proxy_mock):
         """Test that normal mode (not dry-run) calls bootstrap_service.update_user()."""
         # Mock consumer with one message
         mock_message = create_mock_kafka_message(KAFKA_MESSAGE_BODY)
-        consumer_instance = MagicMock()
-        consumer_instance.__iter__.return_value = iter([mock_message])
-        consumer_mock.return_value = consumer_instance
 
         # Mock bootstrap service
         mock_service = MagicMock()
         bootstrap_mock.return_value = mock_service
 
         # Run in normal mode (dry_run=False)
-        self._make_consumer(dry_run=False).start_consuming()
+        self._make_consumer(dry_run=False, messages=[mock_message]).start_consuming()
 
         # Verify update_user WAS called
         mock_service.update_user.assert_called()
 
     @patch("management.principal.cleaner.get_tenant_bootstrap_service")
     @patch("management.principal.proxy.PrincipalProxy.request_filtered_principals")
-    @patch("core.base_consumer.KafkaConsumer")
     @patch("management.principal.cleaner.settings.KAFKA_PRINCIPAL_CLEANUP_TOPIC", "test-topic")
     @override_settings(KAFKA_PRINCIPAL_CLEANUP_BOP_BATCH_SIZE=100, PRINCIPAL_CLEANUP_UPDATE_ENABLED_KAFKA=True)
-    def test_bop_batch_dedupes_duplicate_user_ids(self, consumer_mock, proxy_mock, bootstrap_mock):
+    def test_bop_batch_dedupes_duplicate_user_ids(self, proxy_mock, bootstrap_mock):
         """Duplicate user_ids: one BOP call; each message still runs update_user; all offsets commit."""
         proxy_mock.return_value = {
             "status_code": 200,
@@ -1019,24 +963,21 @@ class PrincipalKafkaTests(IdentityRequest):
 
         # Three messages for the same user_id
         messages = [create_mock_kafka_message(KAFKA_MESSAGE_BODY, offset=i) for i in range(3)]
-        consumer_instance = self._make_internal_consumer_mock(messages)
-        consumer_mock.return_value = consumer_instance
-
-        self._make_consumer().start_consuming()
+        consumer = self._make_consumer(messages=messages)
+        consumer.start_consuming()
 
         proxy_mock.assert_called_once()
         called_user_ids = proxy_mock.call_args[0][0]
         self.assertEqual(called_user_ids, ["56780000"])
         # BOP is deduped; DB apply still runs per message for safe at-least-once semantics
         self.assertEqual(mock_service.update_user.call_count, 3)
-        self._assert_committed(consumer_instance.commit, {0: 3})
+        self._assert_committed(consumer.consumer.commit, {0: 3})
 
     @patch("management.principal.cleaner.get_tenant_bootstrap_service")
     @patch("management.principal.proxy.PrincipalProxy.request_filtered_principals")
-    @patch("core.base_consumer.KafkaConsumer")
     @patch("management.principal.cleaner.settings.KAFKA_PRINCIPAL_CLEANUP_TOPIC", "test-topic")
     @override_settings(KAFKA_PRINCIPAL_CLEANUP_BOP_BATCH_SIZE=100, PRINCIPAL_CLEANUP_UPDATE_ENABLED_KAFKA=True)
-    def test_bop_batch_dedupes_cross_partition_user_ids(self, consumer_mock, proxy_mock, bootstrap_mock):
+    def test_bop_batch_dedupes_cross_partition_user_ids(self, proxy_mock, bootstrap_mock):
         """Same user_id on different partitions: one BOP call; update_user once per message."""
         proxy_mock.return_value = {
             "status_code": 200,
@@ -1057,22 +998,20 @@ class PrincipalKafkaTests(IdentityRequest):
             create_mock_kafka_message(KAFKA_MESSAGE_BODY, partition=0, offset=10),
             create_mock_kafka_message(KAFKA_MESSAGE_BODY, partition=1, offset=5),
         ]
-        consumer_instance = self._make_internal_consumer_mock(messages)
-        consumer_mock.return_value = consumer_instance
 
-        self._make_consumer(partitions=2).start_consuming()
+        consumer = self._make_consumer(partitions=2, messages=messages)
+        consumer.start_consuming()
 
         proxy_mock.assert_called_once()
         self.assertEqual(mock_service.update_user.call_count, 2)
-        self._assert_committed(consumer_instance.commit, {0: 11, 1: 6})
+        self._assert_committed(consumer.consumer.commit, {0: 11, 1: 6})
 
     @patch("management.principal.cleaner.get_tenant_bootstrap_service")
     @patch("management.principal.proxy.PrincipalProxy.request_filtered_principals")
-    @patch("core.base_consumer.KafkaConsumer")
     @patch("management.principal.cleaner.settings.KAFKA_PRINCIPAL_CLEANUP_TOPIC", "test-topic")
     @override_settings(KAFKA_PRINCIPAL_CLEANUP_BATCH_TIMEOUT_MS=5000)
-    def test_batch_timeout(self, consumer_mock, proxy_mock, bootstrap_mock):
-        """Test that normal mode (not dry-run) calls bootstrap_service.update_user()."""
+    def test_batch_timeout(self, proxy_mock, bootstrap_mock):
+        """Test that batches are released early when messages are slow to arrive."""
 
         # Mock consumer with one message
         def generate_messages():
@@ -1101,26 +1040,64 @@ class PrincipalKafkaTests(IdentityRequest):
             ],
         }
 
-        consumer_instance = MagicMock()
-        consumer_instance.__iter__.return_value = iter(generate_messages())
-        consumer_mock.return_value = consumer_instance
-
         # Mock bootstrap service
         mock_service = MagicMock()
         bootstrap_mock.return_value = mock_service
 
         mock_service.update_user.assert_not_called()
-        self._make_consumer(dry_run=False).start_consuming()
+        self._make_consumer(messages=generate_messages(), dry_run=False).start_consuming()
 
         # Just to be sure.
         mock_service.update_user.assert_called()
 
-    @patch("management.principal.cleaner.get_tenant_bootstrap_service")
     @patch("management.principal.proxy.PrincipalProxy.request_filtered_principals")
-    @patch("core.base_consumer.KafkaConsumer")
     @patch("management.principal.cleaner.settings.KAFKA_PRINCIPAL_CLEANUP_TOPIC", "test-topic")
     @override_settings(KAFKA_PRINCIPAL_CLEANUP_BATCH_TIMEOUT_MS=5000)
-    def test_cleanup_ignore_revoked_partitions(self, consumer_mock, proxy_mock, bootstrap_mock):
+    def test_unassigned_timeout(self, proxy_mock):
+        """Test that batches are released early when messages are slow to arrive."""
+        proxy_mock.return_value = {
+            "status_code": 200,
+            "data": [
+                {
+                    "user_id": 56780000,
+                    "org_id": "17685860",
+                    "username": "principal-test",
+                    "is_org_admin": False,
+                    "is_active": False,
+                }
+            ],
+        }
+
+        current_time = 0
+        iterator_returned = False
+
+        def make_iterator():
+            nonlocal current_time, iterator_returned
+
+            if iterator_returned:
+                self.fail("Extra iteration requested")
+
+            current_time = 600
+            iterator_returned = True
+            return iter([create_mock_kafka_message(KAFKA_MESSAGE_BODY)])
+
+        consumer_instance = MagicMock()
+        consumer_instance.__iter__.side_effect = make_iterator
+        self._consumer_constructor_mock.return_value = consumer_instance
+
+        with patch("core.base_consumer.time.monotonic") as time_mock:
+            time_mock.side_effect = lambda: current_time
+
+            consumer = PrincipalKafkaConsumer()
+            consumer.start_consuming()
+
+        self.assertTrue(iterator_returned)
+
+    @patch("management.principal.cleaner.get_tenant_bootstrap_service")
+    @patch("management.principal.proxy.PrincipalProxy.request_filtered_principals")
+    @patch("management.principal.cleaner.settings.KAFKA_PRINCIPAL_CLEANUP_TOPIC", "test-topic")
+    @override_settings(KAFKA_PRINCIPAL_CLEANUP_BATCH_TIMEOUT_MS=5000)
+    def test_cleanup_ignore_revoked_partitions(self, proxy_mock, bootstrap_mock):
         """Test that normal mode (not dry-run) calls bootstrap_service.update_user()."""
         proxy_mock.return_value = {
             "status_code": 200,
@@ -1135,23 +1112,19 @@ class PrincipalKafkaTests(IdentityRequest):
             ],
         }
 
-        consumer_instance = MagicMock()
-        consumer_instance.__iter__.return_value = iter(
-            [
-                create_mock_kafka_message(KAFKA_MESSAGE_BODY, partition=0),
-                create_mock_kafka_message(KAFKA_MESSAGE_BODY, partition=1),
-                create_mock_kafka_message(KAFKA_MESSAGE_BODY, partition=2),
-            ]
-        )
-        consumer_mock.return_value = consumer_instance
+        def generate_messages():
+            consumer._on_partitions_revoked([TopicPartition(consumer.topic, 1)])
+
+            yield create_mock_kafka_message(KAFKA_MESSAGE_BODY, partition=0)
+            yield create_mock_kafka_message(KAFKA_MESSAGE_BODY, partition=1)
+            yield create_mock_kafka_message(KAFKA_MESSAGE_BODY, partition=2)
 
         # Mock bootstrap service
         mock_service = MagicMock()
         bootstrap_mock.return_value = mock_service
 
         mock_service.update_user.assert_not_called()
-        consumer = self._make_consumer(dry_run=False, partitions=3)
-        consumer._on_partitions_revoked([TopicPartition(consumer.topic, 1)])
+        consumer = self._make_consumer(dry_run=False, partitions=3, messages=generate_messages())
         consumer.start_consuming()
 
         # Should have been called only for partitions 0 and 2.
@@ -1174,9 +1147,8 @@ class PrincipalKafkaTestsWithV2TenantBootstrap(PrincipalKafkaTests):
         "management.principal.proxy.PrincipalProxy.request_filtered_principals",
         return_value={"status_code": 200, "data": []},
     )
-    @patch("core.base_consumer.KafkaConsumer")
     @patch("management.principal.cleaner.settings.KAFKA_PRINCIPAL_CLEANUP_TOPIC", "test-topic")
-    def test_cleanup_same_principal_name_in_multiple_tenants(self, consumer_mock, proxy_mock):
+    def test_cleanup_same_principal_name_in_multiple_tenants(self, proxy_mock):
         """Test that can run a principal clean up with a principal that have multiple tenants."""
         another_tenant = Tenant.objects.create(
             tenant_name="another", account_id="11111112", org_id="17685861", ready=True
@@ -1185,14 +1157,10 @@ class PrincipalKafkaTestsWithV2TenantBootstrap(PrincipalKafkaTests):
         Principal.objects.create(username=self.principal_name, user_id="12340000", tenant=another_tenant)
         self.assertEqual(Principal.objects.filter(username=self.principal_name).count(), 2)
 
-        mock_message = create_mock_kafka_message(KAFKA_MESSAGE_BODY)
-        consumer_instance = MagicMock()
-        consumer_instance.__iter__.return_value = iter([mock_message])
-        consumer_mock.return_value = consumer_instance
+        consumer = self._make_consumer(messages=[create_mock_kafka_message(KAFKA_MESSAGE_BODY)])
+        consumer.start_consuming()
 
-        self._make_consumer().start_consuming()
-
-        consumer_instance.close.assert_called_once()
+        consumer.consumer.close.assert_called_once()
         self.assertFalse(Principal.objects.filter(username=self.principal_name, tenant=self.tenant).exists())
         self.assertTrue(Principal.objects.filter(username=self.principal_name, tenant=another_tenant).exists())
 
@@ -1200,9 +1168,8 @@ class PrincipalKafkaTestsWithV2TenantBootstrap(PrincipalKafkaTests):
         "management.principal.proxy.PrincipalProxy.request_filtered_principals",
         return_value={"status_code": 200, "data": []},
     )
-    @patch("core.base_consumer.KafkaConsumer")
     @patch("management.principal.cleaner.settings.KAFKA_PRINCIPAL_CLEANUP_TOPIC", "test-topic")
-    def test_cleanup_principal_does_not_exist_no_tenant(self, consumer_mock, proxy_mock):
+    def test_cleanup_principal_does_not_exist_no_tenant(self, proxy_mock):
         """Test cleanup when principal exists but tenant doesn't match."""
         principal_name = "principal-keep"
         # Create principal for a different tenant than what's in the message
@@ -1210,16 +1177,12 @@ class PrincipalKafkaTestsWithV2TenantBootstrap(PrincipalKafkaTests):
         self.principal = Principal(username=principal_name, tenant=other_tenant)
         self.principal.save()
 
-        mock_message = create_mock_kafka_message(KAFKA_MESSAGE_BODY)
-        consumer_instance = MagicMock()
-        consumer_instance.__iter__.return_value = iter([mock_message])
-        consumer_mock.return_value = consumer_instance
-
-        self._make_consumer().start_consuming()
+        consumer = self._make_consumer(messages=[create_mock_kafka_message(KAFKA_MESSAGE_BODY)])
+        consumer.start_consuming()
 
         # Principal in other tenant should remain
         self.assertTrue(Principal.objects.filter(username=principal_name, tenant=other_tenant).exists())
-        consumer_instance.close.assert_called_once()
+        consumer.consumer.close.assert_called_once()
 
     @patch(
         "management.principal.proxy.PrincipalProxy.request_filtered_principals",
@@ -1239,23 +1202,17 @@ class PrincipalKafkaTestsWithV2TenantBootstrap(PrincipalKafkaTests):
             ],
         },
     )
-    @patch("core.base_consumer.KafkaConsumer")
     @patch("management.principal.cleaner.settings.KAFKA_PRINCIPAL_CLEANUP_TOPIC", "test-topic")
-    def test_principal_creation_event_bootstraps_new_tenant(self, consumer_mock, proxy_mock):
+    def test_principal_creation_event_bootstraps_new_tenant(self, proxy_mock):
         """Test that principal creation event creates and bootstraps a new tenant."""
         Tenant.objects.get(org_id="17685860").delete()
 
         mock_message = create_mock_kafka_message(KAFKA_MESSAGE_CREATION)
-        consumer_instance = MagicMock()
-        consumer_instance.__iter__.return_value = iter([mock_message])
-        consumer_mock.return_value = consumer_instance
 
         with patch(
             "management.principal.cleaner.OutboxReplicator", new=partial(InMemoryRelationReplicator, self._tuples)
         ):
-            self._make_consumer().start_consuming()
-
-            consumer_instance.close.assert_called_once()
+            self._make_consumer(messages=[mock_message]).start_consuming()
 
             self.assertTenantBootstrappedByOrgId("17685860")
             self.assertFalse(Tenant.objects.get(org_id="17685860").ready)
@@ -1278,21 +1235,17 @@ class PrincipalKafkaTestsWithV2TenantBootstrap(PrincipalKafkaTests):
             ],
         },
     )
-    @patch("core.base_consumer.KafkaConsumer")
     @patch("management.principal.cleaner.settings.KAFKA_PRINCIPAL_CLEANUP_TOPIC", "test-topic")
-    def test_principal_creation_event_bootstraps_existing_tenants(self, consumer_mock, proxy_mock):
+    def test_principal_creation_event_bootstraps_existing_tenants(self, proxy_mock):
         """Test that principal creation event bootstraps existing tenant."""
         mock_message = create_mock_kafka_message(KAFKA_MESSAGE_CREATION)
-        consumer_instance = MagicMock()
-        consumer_instance.__iter__.return_value = iter([mock_message])
-        consumer_mock.return_value = consumer_instance
 
         with patch(
             "management.principal.cleaner.OutboxReplicator", new=partial(InMemoryRelationReplicator, self._tuples)
         ):
-            self._make_consumer().start_consuming()
-
-            consumer_instance.close.assert_called_once()
+            consumer = self._make_consumer(messages=[mock_message])
+            consumer.start_consuming()
+            consumer.consumer.close.assert_called_once()
 
             self.assertTenantBootstrappedByOrgId("17685860")
 
@@ -1314,22 +1267,19 @@ class PrincipalKafkaTestsWithV2TenantBootstrap(PrincipalKafkaTests):
             ],
         },
     )
-    @patch("core.base_consumer.KafkaConsumer")
     @patch("management.principal.cleaner.settings.KAFKA_PRINCIPAL_CLEANUP_TOPIC", "test-topic")
-    def test_principal_creation_event_does_not_bootstrap_already_bootstraped_tenant(self, consumer_mock, proxy_mock):
+    def test_principal_creation_event_does_not_bootstrap_already_bootstraped_tenant(self, proxy_mock):
         """Test that already bootstrapped tenant stays ready."""
         tenant = Tenant.objects.get(org_id="17685860")
         tenant.ready = True
         tenant.save()
 
         mock_message = create_mock_kafka_message(KAFKA_MESSAGE_CREATION)
-        consumer_instance = MagicMock()
-        consumer_instance.__iter__.return_value = iter([mock_message])
-        consumer_mock.return_value = consumer_instance
 
-        self._make_consumer().start_consuming()
+        consumer = self._make_consumer(messages=[mock_message])
+        consumer.start_consuming()
 
-        consumer_instance.close.assert_called_once()
+        consumer.consumer.close.assert_called_once()
         tenant.refresh_from_db()
         self.assertTrue(tenant.ready)
 
@@ -1351,41 +1301,33 @@ class PrincipalKafkaTestsWithV2TenantBootstrap(PrincipalKafkaTests):
             ],
         },
     )
-    @patch("core.base_consumer.KafkaConsumer")
     @patch("management.principal.cleaner.settings.KAFKA_PRINCIPAL_CLEANUP_TOPIC", "test-topic")
-    def test_principal_creation_event_does_not_create_principal(self, consumer_mock, proxy_mock):
+    def test_principal_creation_event_does_not_create_principal(self, proxy_mock):
         """Test that principal creation event creates tenant but does not create principal (upsert=False)."""
         Tenant.objects.get(org_id="17685860").delete()
 
-        mock_message = create_mock_kafka_message(KAFKA_MESSAGE_CREATION)
-        consumer_instance = MagicMock()
-        consumer_instance.__iter__.return_value = iter([mock_message])
-        consumer_mock.return_value = consumer_instance
+        consumer = self._make_consumer(messages=[create_mock_kafka_message(KAFKA_MESSAGE_CREATION)])
+        consumer.start_consuming()
 
-        self._make_consumer().start_consuming()
-
-        consumer_instance.close.assert_called_once()
+        consumer.consumer.close.assert_called_once()
         self.assertTrue(Tenant.objects.filter(org_id="17685860").exists())
         self.assertFalse(Principal.objects.filter(user_id=self.principal_user_id).exists())
 
     @patch("management.principal.proxy.PrincipalProxy.request_filtered_principals", return_value={"status_code": 500})
-    @patch("core.base_consumer.KafkaConsumer")
     @patch("management.principal.cleaner.settings.KAFKA_PRINCIPAL_CLEANUP_TOPIC", "test-topic")
-    def test_principal_creation_event_does_not_create_principal_nor_tenant(self, consumer_mock, proxy_mock):
+    def test_principal_creation_event_does_not_create_principal_nor_tenant(self, proxy_mock):
         """Test that nothing is created when proxy returns error."""
         Tenant.objects.filter(org_id="17685860").delete()
 
         mock_message = create_mock_kafka_message(KAFKA_MESSAGE_CREATION)
-        consumer_instance = MagicMock()
-        consumer_instance.__iter__.return_value = iter([mock_message])
-        consumer_mock.return_value = consumer_instance
+        consumer = self._make_consumer(messages=[mock_message])
 
         with self.assertRaises(Exception) as context:
-            self._make_consumer().start_consuming()
+            consumer.start_consuming()
 
         self.assertIn("BOP response missing 'data' key", str(context.exception))
 
-        consumer_instance.close.assert_called_once()
+        consumer.consumer.close.assert_called_once()
         # Nothing should be created on proxy error
         self.assertFalse(Tenant.objects.filter(org_id="17685860").exists())
         self.assertFalse(Principal.objects.filter(username=self.principal_name).exists())
@@ -1408,21 +1350,18 @@ class PrincipalKafkaTestsWithV2TenantBootstrap(PrincipalKafkaTests):
             ],
         },
     )
-    @patch("core.base_consumer.KafkaConsumer")
     @patch("management.principal.cleaner.settings.KAFKA_PRINCIPAL_CLEANUP_TOPIC", "test-topic")
     @override_settings(PRINCIPAL_CLEANUP_UPDATE_ENABLED_KAFKA=False)
-    def test_principal_creation_event_disabled(self, consumer_mock, proxy_mock):
+    def test_principal_creation_event_disabled(self, proxy_mock):
         """Test that when update setting is disabled we do not add tenants for new, active users."""
         Tenant.objects.get(org_id="17685860").delete()
 
         mock_message = create_mock_kafka_message(KAFKA_MESSAGE_CREATION)
-        consumer_instance = MagicMock()
-        consumer_instance.__iter__.return_value = iter([mock_message])
-        consumer_mock.return_value = consumer_instance
 
-        self._make_consumer().start_consuming()
+        consumer = self._make_consumer(messages=[mock_message])
+        consumer.start_consuming()
 
-        consumer_instance.close.assert_called_once()
+        consumer.consumer.close.assert_called_once()
         self.assertFalse(Tenant.objects.filter(org_id="17685860").exists())
         self.assertFalse(Principal.objects.filter(user_id=self.principal_user_id).exists())
 
@@ -1431,9 +1370,8 @@ class PrincipalKafkaTestsWithV2TenantBootstrap(PrincipalKafkaTests):
         return_value={"status_code": 200, "data": []},
     )
     @patch("management.group.model.AccessCache")
-    @patch("core.base_consumer.KafkaConsumer")
     @patch("management.principal.cleaner.settings.KAFKA_PRINCIPAL_CLEANUP_TOPIC", "test-topic")
-    def test_disable_principal_which_is_in_or_not_in_group(self, consumer_mock, cache_class, proxy_mock):
+    def test_disable_principal_which_is_in_or_not_in_group(self, cache_class, proxy_mock):
         """Test deleting a principal that is in a group when inactive."""
         principal_name = "principal-test"
         self.principal = Principal(username=principal_name, tenant=self.tenant, user_id="56780000")
@@ -1442,14 +1380,11 @@ class PrincipalKafkaTestsWithV2TenantBootstrap(PrincipalKafkaTests):
         self.group.save()
 
         mock_message = create_mock_kafka_message(KAFKA_MESSAGE_BODY)  # Inactive state
-        consumer_instance = MagicMock()
-        consumer_instance.__iter__.return_value = iter([mock_message])
-        consumer_mock.return_value = consumer_instance
 
         cache_mock = MagicMock()
         cache_class.return_value = cache_mock
 
-        self._make_consumer().start_consuming()
+        self._make_consumer(messages=[mock_message]).start_consuming()
 
         # Principal should be deleted when inactive and not found in proxy
         self.assertFalse(Principal.objects.filter(username=principal_name).exists())
@@ -1460,9 +1395,8 @@ class PrincipalKafkaTestsWithV2TenantBootstrap(PrincipalKafkaTests):
         return_value={"status_code": 200, "data": []},
     )
     @patch("management.group.model.AccessCache")
-    @patch("core.base_consumer.KafkaConsumer")
     @patch("management.principal.cleaner.settings.KAFKA_PRINCIPAL_CLEANUP_TOPIC", "test-topic")
-    def test_disable_principal_without_user_id_in_group(self, consumer_mock, cache_class, proxy_mock):
+    def test_disable_principal_without_user_id_in_group(self, cache_class, proxy_mock):
         """Test deleting a principal without user_id that is in a group when inactive."""
         principal_name = "principal-test"
         # Principal without user_id
@@ -1473,14 +1407,11 @@ class PrincipalKafkaTestsWithV2TenantBootstrap(PrincipalKafkaTests):
         self.group.save()
 
         mock_message = create_mock_kafka_message(KAFKA_MESSAGE_BODY)
-        consumer_instance = MagicMock()
-        consumer_instance.__iter__.return_value = iter([mock_message])
-        consumer_mock.return_value = consumer_instance
 
         cache_mock = MagicMock()
         cache_class.return_value = cache_mock
 
-        self._make_consumer().start_consuming()
+        self._make_consumer(messages=[mock_message]).start_consuming()
 
         # Principal should be deleted when inactive and not found in proxy
         self.assertFalse(Principal.objects.filter(username=principal_name).exists())
@@ -1490,20 +1421,16 @@ class PrincipalKafkaTestsWithV2TenantBootstrap(PrincipalKafkaTests):
         "management.principal.proxy.PrincipalProxy.request_filtered_principals",
         return_value={"status_code": 200, "data": []},
     )
-    @patch("core.base_consumer.KafkaConsumer")
     @patch("management.principal.cleaner.settings.KAFKA_PRINCIPAL_CLEANUP_TOPIC", "test-topic")
-    def test_same_tenant_keeps_ready(self, consumer_mock, proxy_mock):
+    def test_same_tenant_keeps_ready(self, proxy_mock):
         """Test that ready tenant stays ready after principal event."""
         tenant = Tenant.objects.get(org_id="17685860")
         tenant.ready = True
         tenant.save()
 
         mock_message = create_mock_kafka_message(KAFKA_MESSAGE_BODY)
-        consumer_instance = MagicMock()
-        consumer_instance.__iter__.return_value = iter([mock_message])
-        consumer_mock.return_value = consumer_instance
 
-        self._make_consumer().start_consuming()
+        self._make_consumer(messages=[mock_message]).start_consuming()
 
         tenant.refresh_from_db()
         self.assertTrue(tenant.ready)
@@ -1512,9 +1439,8 @@ class PrincipalKafkaTestsWithV2TenantBootstrap(PrincipalKafkaTests):
         "management.principal.proxy.PrincipalProxy.request_filtered_principals",
         return_value={"status_code": 200, "data": []},
     )
-    @patch("core.base_consumer.KafkaConsumer")
     @patch("management.principal.cleaner.settings.KAFKA_PRINCIPAL_CLEANUP_TOPIC", "test-topic")
-    def test_same_tenant_keeps_unready(self, consumer_mock, proxy_mock):
+    def test_same_tenant_keeps_unready(self, proxy_mock):
         """Test that unready tenant stays unready after update event."""
         tenant = Tenant.objects.get(org_id="17685860")
         tenant.ready = False
@@ -1522,11 +1448,8 @@ class PrincipalKafkaTestsWithV2TenantBootstrap(PrincipalKafkaTests):
 
         # Update event (not insert) shouldn't bootstrap tenant
         mock_message = create_mock_kafka_message(KAFKA_MESSAGE_BODY)
-        consumer_instance = MagicMock()
-        consumer_instance.__iter__.return_value = iter([mock_message])
-        consumer_mock.return_value = consumer_instance
 
-        self._make_consumer().start_consuming()
+        self._make_consumer(messages=[mock_message]).start_consuming()
 
         tenant.refresh_from_db()
         self.assertFalse(tenant.ready)
@@ -1536,11 +1459,10 @@ class PrincipalKafkaTestsWithV2TenantBootstrap(PrincipalKafkaTests):
         "management.principal.proxy.PrincipalProxy.request_filtered_principals",
         return_value={"status_code": 200, "data": []},
     )
-    @patch("core.base_consumer.KafkaConsumer")
     @patch("management.principal.cleaner.settings.KAFKA_PRINCIPAL_CLEANUP_TOPIC", "test-topic")
     @override_settings(V2_BOOTSTRAP_TENANT=False)
     def test_non_bootstrapped_tenant_no_principal_disabled_user_does_not_produce_replication_event(
-        self, consumer_mock, proxy_mock, replicate_mock
+        self, proxy_mock, replicate_mock
     ):
         """Test that non-V2 tenant with disabled user doesn't produce replication events."""
         principal_name = "principal-test"
@@ -1548,17 +1470,15 @@ class PrincipalKafkaTestsWithV2TenantBootstrap(PrincipalKafkaTests):
         self.principal.save()
 
         mock_message = create_mock_kafka_message(KAFKA_MESSAGE_BODY)  # Inactive
-        consumer_instance = MagicMock()
-        consumer_instance.__iter__.return_value = iter([mock_message])
-        consumer_mock.return_value = consumer_instance
 
-        self._make_consumer().start_consuming()
+        consumer = self._make_consumer(messages=[mock_message])
+        consumer.start_consuming()
 
         # Principal should be deleted when inactive and not found in proxy
         self.assertFalse(Principal.objects.filter(username=principal_name).exists())
         # No replication events should be produced for non-V2 tenants
         replicate_mock.assert_not_called()
-        consumer_instance.close.assert_called_once()
+        consumer.consumer.close.assert_called_once()
 
     def assertTenantBootstrappedByOrgId(self, org_id: str):
         """Assert that a tenant has been fully bootstrapped with V2 components."""
@@ -1639,20 +1559,16 @@ class PrincipalKafkaTestsWithV2TenantBootstrap(PrincipalKafkaTests):
             ),
         )
 
-    @patch("core.base_consumer.KafkaConsumer")
     @patch("management.principal.cleaner.settings.KAFKA_PRINCIPAL_CLEANUP_TOPIC", "test-topic")
     @patch("management.principal.cleaner.settings.SA_NAME", "test-rbac")
     @patch("management.principal.cleaner.settings.ENV_NAME", "stage")
-    def test_kafka_config_includes_static_membership_and_timeouts(self, consumer_mock):
+    def test_kafka_config_includes_static_membership_and_timeouts(self):
         """Test that kafka_config includes timeout tuning by default."""
-        consumer_instance = MagicMock()
-        consumer_instance.__iter__.return_value = iter([])
-        consumer_mock.return_value = consumer_instance
+        consumer = self._make_consumer(messages=[])
+        consumer.start_consuming()
 
-        self._make_consumer().start_consuming()
-
-        consumer_mock.assert_called_once()
-        call_kwargs = consumer_mock.call_args[1]
+        self._consumer_constructor_mock.assert_called_once()
+        call_kwargs = self._consumer_constructor_mock.call_args[1]
 
         # Assert timeout values are configured
         self.assertIn("session_timeout_ms", call_kwargs)
@@ -1664,9 +1580,8 @@ class PrincipalKafkaTestsWithV2TenantBootstrap(PrincipalKafkaTests):
         self.assertEqual(call_kwargs["heartbeat_interval_ms"], 15000)
         self.assertEqual(call_kwargs["max_poll_interval_ms"], 300000)
 
-        consumer_instance.close.assert_called_once()
+        consumer.consumer.close.assert_called_once()
 
-    @patch("core.base_consumer.KafkaConsumer")
     @patch("management.principal.cleaner.settings.KAFKA_PRINCIPAL_CLEANUP_TOPIC", "test-topic")
     @patch("management.principal.cleaner.settings.SA_NAME", "test-rbac")
     @patch("management.principal.cleaner.settings.ENV_NAME", "stage")
@@ -1675,20 +1590,17 @@ class PrincipalKafkaTestsWithV2TenantBootstrap(PrincipalKafkaTests):
         KAFKA_PRINCIPAL_CLEANUP_HEARTBEAT_INTERVAL_MS=20000,
         KAFKA_PRINCIPAL_CLEANUP_MAX_POLL_INTERVAL_MS=600000,
     )
-    def test_kafka_config_timeouts_configurable(self, consumer_mock):
+    def test_kafka_config_timeouts_configurable(self):
         """Test that timeout values are configurable via settings."""
-        consumer_instance = MagicMock()
-        consumer_instance.__iter__.return_value = iter([])
-        consumer_mock.return_value = consumer_instance
+        consumer = self._make_consumer(messages=[])
+        consumer.start_consuming()
 
-        self._make_consumer().start_consuming()
-
-        consumer_mock.assert_called_once()
-        call_kwargs = consumer_mock.call_args[1]
+        self._consumer_constructor_mock.assert_called_once()
+        call_kwargs = self._consumer_constructor_mock.call_args[1]
 
         # Assert custom timeout values are used
         self.assertEqual(call_kwargs["session_timeout_ms"], 60000)
         self.assertEqual(call_kwargs["heartbeat_interval_ms"], 20000)
         self.assertEqual(call_kwargs["max_poll_interval_ms"], 600000)
 
-        consumer_instance.close.assert_called_once()
+        consumer.consumer.close.assert_called_once()
