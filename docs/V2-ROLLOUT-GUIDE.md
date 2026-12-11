@@ -44,9 +44,12 @@ In particular, use `v2_opted_in_at`, not `v2_write_activated_at` alone, for the 
    [`bootstrap_tenant`](../rbac/internal/views.py) before using it.
 4. After approval and a successful eligibility check, an org admin may
    `PATCH /api/rbac/v1/tenant/opt-in/` with `{"v2_opted_in":true}`. The endpoint rechecks
-   eligibility; 422 contains the ineligibility report. Public opt-in accepts true only. It creates
-   default bindings in the same transaction on new opt-in; missing seeded platform roles can leave
-   creation incomplete. Opt-in changes API behavior immediately even before write activation.
+   eligibility and returns the ineligibility report with a 422 response. Public opt-in accepts true
+   only. A new opt-in records the timestamp and creates the default bindings in one transaction.
+   If a required platform role, public default group, or workspace is missing, the transaction rolls
+   back and the public endpoint identifies the missing prerequisite in the 500 response's
+   `errors[].detail`. Restore it and retry opt-in. A successful opt-in changes API behavior
+   immediately, even before write activation.
 5. Confirm the state and default bindings, then run the checks below before allowing approved V2
    writes. **First committed V2 write activation is a one-way boundary.** Record its time and
    communicate that V1 write recovery is no longer available.
@@ -62,11 +65,11 @@ or `--all`; the deployed job is [here](../deploy/backfill_default_role_bindings.
 Review `tenants_processed`, `already_complete`, `tenants_backfilled`, `incomplete_orgs`,
 `failed_orgs`, and `aborted`. The internal API returns 422 for failures/incomplete tenants and 500
 if aborted; it aborts after 10 consecutive failures or incomplete tenants. Check missing workspaces,
-platform roles and logs, fix the cause, then rerun: completed tenants are skipped. A complete
-**unfiltered** run with zero errors and incomplete tenants is required before removing the lazy
-creation path; a staged run cannot establish that. A custom default group intentionally replaces
-the USER default bindings. A successful scoped run can process zero tenants for an unknown or
-not-opted-in org; check `tenants_processed` against the intended scope. See
+platform roles and logs, fix the cause, then rerun. The backfill skips completed tenants.
+To verify coverage across all opted-in tenants, use an **unfiltered** run and confirm that
+`failed_orgs` and `incomplete_orgs` are empty and `aborted` is false. A custom default group
+intentionally replaces the USER default bindings. A scoped run can succeed with zero tenants if the
+org is unknown or has yet to opt in. Check `tenants_processed` against the intended scope. See
 [default bindings](role_bindings.md#default-role-bindings).
 
 Eligible V1 dual-write paths update `BindingMapping`, synchronize corresponding migrated V2
@@ -100,6 +103,10 @@ Kessel parity. Default-binding backfill is not a general migration of every V1 r
 
 ## Recovery
 
+- During opt-in, `PATCH /_private/api/utils/tenant_v2_opt_in/<org_id>/` returns 422 with an
+  `error` message if a required platform role, default group, or workspace is missing.
+  Restore the reported prerequisite and retry. Unexpected database failures return 500 and
+  roll back the opt-in.
 - Before write activation, authorized operators can use
   `PATCH /_private/api/utils/tenant_v2_opt_in/<org_id>/` with `{"v2_opted_in":false}` and verify
   the returned state. The public API cannot opt out. Opt-out does **not** delete default bindings.

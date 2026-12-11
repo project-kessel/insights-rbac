@@ -18,15 +18,18 @@
 
 from unittest.mock import patch
 
-from django.db import transaction
+from django.db import connection, transaction
 from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
+from management.exceptions import DefaultBindingPrerequisiteError
 from management.group.definer import seed_group
 from management.group.model import Group
 from management.group.platform import DefaultGroupNotAvailableError, GlobalPolicyIdService
-from management.permission.scope_service import CONCRETE_SCOPES
+from management.permission.scope_service import CONCRETE_SCOPES, Scope
 from management.role.definer import seed_roles
 from management.role_binding.model import RoleBinding
-from management.role_binding.service import RoleBindingService
+from management.role_binding.service import ExcludeSources, RoleBindingService
+from management.subject import SubjectType
 from management.tenant_mapping.model import DefaultAccessType, TenantMapping
 from management.tenant_mapping.v2_activation import (
     InvalidV2OptOutError,
@@ -41,8 +44,10 @@ from management.tenant_mapping.v2_activation import (
     set_v2_opt_in_state,
 )
 from management.tenant_service.v2 import TenantNotBootstrappedError
+from management.workspace.model import Workspace
 from tests.identity_request import IdentityRequest
 from tests.management.role.test_dual_write import RbacFixture
+from tests.v2_util import seed_default_binding_roles_for_v2_test
 
 from api.models import Tenant
 
@@ -144,6 +149,7 @@ class V2ActivationTests(TestCase):
 
 class V2OptInTests(TestCase):
     def setUp(self):
+        seed_default_binding_roles_for_v2_test()
         self.fixture = RbacFixture()
         self.bootstrapped = self.fixture.new_tenant(org_id="activation-test-org")
         self.tenant = self.bootstrapped.tenant
@@ -275,18 +281,26 @@ class V2OptInDefaultBindingsTests(IdentityRequest):
         self.assertEqual(self._count_default_bindings(DefaultAccessType.ADMIN), len(CONCRETE_SCOPES))
         self.assertEqual(self._count_default_bindings(DefaultAccessType.USER), len(CONCRETE_SCOPES))
 
-    def test_opt_in_succeeds_when_platform_roles_unavailable(self):
-        """A missing platform role is logged but does not abort the opt-in."""
+    def test_opt_in_can_retry_after_platform_roles_become_available(self):
+        """A missing platform role rolls back opt-in so it can be retried after seeding."""
         with patch(
             "management.role_binding.service.RoleBindingService._create_all_default_bindings",
             side_effect=DefaultGroupNotAvailableError(),
         ):
-            set_v2_opt_in_state(self.tenant, True)
+            with self.assertRaises(DefaultGroupNotAvailableError):
+                set_v2_opt_in_state(self.tenant, True)
+
+        self.mapping.refresh_from_db()
+        self.assertIsNone(self.mapping.v2_opted_in_at)
+        self.assertEqual(self._count_default_bindings(DefaultAccessType.ADMIN), 0)
+        self.assertEqual(self._count_default_bindings(DefaultAccessType.USER), 0)
+
+        set_v2_opt_in_state(self.tenant, True)
 
         self.mapping.refresh_from_db()
         self.assertIsNotNone(self.mapping.v2_opted_in_at)
-        self.assertEqual(self._count_default_bindings(DefaultAccessType.ADMIN), 0)
-        self.assertEqual(self._count_default_bindings(DefaultAccessType.USER), 0)
+        self.assertEqual(self._count_default_bindings(DefaultAccessType.ADMIN), len(CONCRETE_SCOPES))
+        self.assertEqual(self._count_default_bindings(DefaultAccessType.USER), len(CONCRETE_SCOPES))
 
     def test_opt_in_fails_when_public_default_group_missing(self):
         """A missing public default group is not an expected state, so opt-in fails and is rolled back."""
@@ -298,10 +312,30 @@ class V2OptInDefaultBindingsTests(IdentityRequest):
 
         Group.admin_default_set().public_tenant_only().delete()
 
-        with self.assertRaises(RuntimeError):
+        with self.assertRaises(DefaultBindingPrerequisiteError):
             with transaction.atomic():
                 set_v2_opt_in_state(self.tenant, True)
 
+        self.mapping.refresh_from_db()
+        self.assertIsNone(self.mapping.v2_opted_in_at)
+        self.assertEqual(self._count_default_bindings(DefaultAccessType.ADMIN), 0)
+        self.assertEqual(self._count_default_bindings(DefaultAccessType.USER), 0)
+
+    def test_opt_in_rolls_back_when_required_workspace_is_missing(self):
+        """Missing workspaces roll back the opt-in and any bindings already created."""
+        get_resource_for_scope = RoleBindingService(self.tenant)._get_resource_for_scope
+
+        def resolve_resource(scope):
+            if scope == Scope.DEFAULT:
+                return ("workspace", None)
+            return get_resource_for_scope(scope)
+
+        with patch.object(RoleBindingService, "_get_resource_for_scope", side_effect=resolve_resource):
+            # create_default_bindings() wraps the lookup failure with tenant context.
+            with self.assertRaisesRegex(DefaultBindingPrerequisiteError, "Missing default workspace") as raised:
+                set_v2_opt_in_state(self.tenant, True)
+
+        self.assertIsInstance(raised.exception.__cause__, Workspace.DoesNotExist)
         self.mapping.refresh_from_db()
         self.assertIsNone(self.mapping.v2_opted_in_at)
         self.assertEqual(self._count_default_bindings(DefaultAccessType.ADMIN), 0)
@@ -337,23 +371,36 @@ class V2OptInDefaultBindingsTests(IdentityRequest):
         self.assertEqual(self._count_default_bindings(DefaultAccessType.ADMIN), len(CONCRETE_SCOPES))
         self.assertEqual(self._count_default_bindings(DefaultAccessType.USER), len(CONCRETE_SCOPES))
 
-    def test_list_read_recovers_bindings_after_incomplete_seeding(self):
-        """A list read retries default binding creation when initial opt-in skipped it due to missing roles."""
-        # Opt in while platform roles are unavailable — bindings silently skipped
-        with patch(
-            "management.role_binding.service.RoleBindingService._create_all_default_bindings",
-            side_effect=DefaultGroupNotAvailableError(),
-        ):
-            set_v2_opt_in_state(self.tenant, True)
+    def test_role_binding_reads_do_not_check_or_create_default_bindings(self):
+        """Reads on an opted-in tenant with missing default bindings leave them for the backfill."""
+        set_v2_opt_in_state(self.tenant, True)
+        tenant_bindings = RoleBinding.objects.filter(tenant=self.tenant)
+        tenant_bindings.delete()
 
-        self.mapping.refresh_from_db()
-        self.assertIsNotNone(self.mapping.v2_opted_in_at)
-        self.assertEqual(self._count_default_bindings(DefaultAccessType.ADMIN), 0)
-
-        # Now roles and groups are seeded (setUp already did that).
-        # A list read should lazily create the missing default bindings.
         service = RoleBindingService(self.tenant)
-        service.get_role_bindings_for_list({})
+        params = {
+            "resource_id": self.tenant.tenant_resource_id(),
+            "resource_type": "tenant",
+            "exclude_sources": ExcludeSources.INDIRECT,
+        }
+        with CaptureQueriesContext(connection) as queries:
+            results = list(service.get_role_bindings_for_list(params))
+        self.assertEqual(results, [])
+        self.assertTrue(queries.captured_queries)
+        self.assertFalse(any("COUNT(" in query["sql"] for query in queries))
 
-        self.assertEqual(self._count_default_bindings(DefaultAccessType.ADMIN), len(CONCRETE_SCOPES))
-        self.assertEqual(self._count_default_bindings(DefaultAccessType.USER), len(CONCRETE_SCOPES))
+        group, [user] = self.fixture.new_group("readers", self.tenant, users=["reader"])
+        for subject_type, subject in ((SubjectType.GROUP, group), (SubjectType.USER, user)):
+            with self.subTest(subject_type=subject_type):
+                subject_params = {**params, "subject_type": subject_type, "subject_id": subject.uuid}
+                with CaptureQueriesContext(connection) as queries:
+                    results = list(service.get_role_bindings_by_subject(subject_params))
+                self.assertEqual(results, [])
+                self.assertTrue(queries.captured_queries)
+                for query in queries:
+                    sql = query["sql"]
+                    # The group read counts its principals and joins the role binding table.
+                    has_principal_count = subject_type == SubjectType.GROUP and ' AS "principalCount"' in sql
+                    self.assertEqual(sql.upper().count("COUNT("), int(has_principal_count), sql)
+
+        self.assertFalse(tenant_bindings.exists())

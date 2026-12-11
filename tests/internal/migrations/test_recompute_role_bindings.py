@@ -1,14 +1,14 @@
 from internal.migrations.recompute_role_bindings import recompute_tenant_role_bindings
 from management.group.definer import seed_group
 from management.group.platform import GlobalPolicyIdService
-from management.permission.scope_service import CONCRETE_SCOPES, Scope
+from management.permission.scope_service import CONCRETE_SCOPES
 from management.role.definer import seed_roles
 from management.role.model import BindingMapping
 from management.role.platform import platform_v2_role_uuid_for
 from management.role.v2_model import CustomRoleV2
 from management.role_binding.model import RoleBinding
-from management.role_binding.service import RoleBindingService
 from management.tenant_mapping.model import DefaultAccessType, TenantMapping
+from management.tenant_mapping.v2_activation import set_v2_opt_in_state
 from migration_tool.in_memory_tuples import InMemoryRelationReplicator, all_of, relation, subject, resource
 from tests.management.role.test_dual_write import DualWriteTestCase
 from django.test import override_settings
@@ -85,15 +85,13 @@ class RecomputeRoleBindingsTest(DualWriteTestCase):
         self._do_test_recompute(delete_custom=True, delete_v2=True)
 
     def _do_test_preserve_default_access(self, *, custom_default_group: bool):
-        # Create default access roles and groups, which are needed by RoleBindingService to create default access
-        # bindings.
+        # Seed the default roles and groups used at opt-in.
         seed_roles()
         seed_group()
 
         bootstrap_tenant_for_v2_test(self.tenant, tuples=self.tuples)
 
         tenant_mapping: TenantMapping = self.tenant.tenant_mapping
-        replicator = InMemoryRelationReplicator(self.tuples)
 
         def assert_default_binding_models_exist(value: bool):
             builtin_binding_ids = {
@@ -153,10 +151,7 @@ class RecomputeRoleBindingsTest(DualWriteTestCase):
         assert_default_binding_models_exist(False)
         assert_default_binding_tuples_exist()
 
-        # Solely for side-effect of creating RoleBinding models for built-in role bindings.
-        RoleBindingService(tenant=self.tenant, replicator=replicator).get_role_bindings_by_subject(
-            {"resource_type": "workspace", "resource_id": self.default_workspace()}
-        )
+        set_v2_opt_in_state(self.tenant, True)
 
         assert_default_binding_models_exist(True)
         assert_default_binding_tuples_exist()

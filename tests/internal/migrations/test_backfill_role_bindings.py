@@ -149,10 +149,10 @@ class BackfillDefaultRoleBindingsTests(IdentityRequest):
 
         real_create_all = RoleBindingService._create_all_default_bindings
 
-        def create_all(service, mapping, skip_user_bindings=False):
+        def create_all(service, mapping, **options):
             if service.tenant.org_id == failing.tenant.org_id:
                 raise ValueError("boom")
-            return real_create_all(service, mapping, skip_user_bindings=skip_user_bindings)
+            return real_create_all(service, mapping, **options)
 
         with patch(CREATE_ALL_DEFAULT_BINDINGS, autospec=True, side_effect=create_all):
             result = backfill_default_role_bindings()

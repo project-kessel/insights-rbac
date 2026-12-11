@@ -16,10 +16,13 @@
 #
 import contextlib
 from typing import Optional
-from unittest.mock import ANY
+from unittest.mock import ANY, patch
 
 from django.test import override_settings
 from django.urls import reverse
+from management.exceptions import DefaultBindingPrerequisiteError
+from management.group.platform import DefaultGroupNotAvailableError
+from management.role_binding.service import RoleBindingService
 from management.tenant_mapping.model import TenantMapping
 from management.tenant_mapping.v2_activation import is_v2_opted_in, set_v2_opt_in_state
 from management.tenant_mapping.v2_opt_in_view import (
@@ -32,7 +35,7 @@ from rest_framework import status
 from rest_framework.test import APIClient
 from tests.identity_request import IdentityRequest
 from tests.management.role.test_dual_write import RbacFixture
-from tests.v2_util import bootstrap_tenant_for_v2_test
+from tests.v2_util import bootstrap_tenant_for_v2_test, seed_default_binding_roles_for_v2_test
 
 
 @override_settings(ATOMIC_RETRY_DISABLED=True)
@@ -52,6 +55,7 @@ class OptInViewSetTest(IdentityRequest):
         self.fixture = RbacFixture()
 
         bootstrap_tenant_for_v2_test(self.tenant)
+        seed_default_binding_roles_for_v2_test()
 
     def _debootstrap(self):
         TenantMapping.objects.filter(tenant=self.tenant).delete()
@@ -141,6 +145,22 @@ class OptInViewSetTest(IdentityRequest):
         self._opt_in_and_assert_success()
         self._opt_in_and_assert_success()
         self.assertTrue(is_v2_opted_in(self.tenant))
+
+    def test_opt_in_missing_binding_prerequisite(self):
+        for error, detail in (
+            (DefaultBindingPrerequisiteError("Missing default workspace"), "Missing default workspace"),
+            (DefaultGroupNotAvailableError("Platform role not found"), "Platform role not found"),
+            (DefaultGroupNotAvailableError(), "Platform default group not available"),
+        ):
+            with (
+                self.subTest(error=repr(error)),
+                patch.object(RoleBindingService, "create_default_bindings", side_effect=error),
+                self._assert_increment(rbac_v2_optin_total, result="error"),
+            ):
+                response = self._send_opt_in_request()
+                self.assertEqual(response.status_code, status.HTTP_500_INTERNAL_SERVER_ERROR)
+                self.assertEqual(response.json()["errors"], [{"detail": detail, "source": "detail", "status": "500"}])
+                self.assertFalse(is_v2_opted_in(self.tenant))
 
     def _assert_ineligible_response(self, request_fn, status_code: int):
         group = self.fixture.new_group("a group", self.tenant, ["p1"])[0]

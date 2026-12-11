@@ -20,7 +20,7 @@ from abc import abstractmethod
 import logging
 
 from django.conf import settings
-from django.db import transaction
+from django.db import OperationalError, transaction
 from django.db.models import Count
 from rest_framework import status
 from rest_framework.test import APIClient
@@ -44,6 +44,7 @@ from management.cache import TenantCache
 from management.group.inventory_api_dual_write_group_handler import (
     InventoryApiDualWriteGroupHandler,
 )
+from management.group.platform import DefaultGroupNotAvailableError
 from management.models import (
     BindingMapping,
     CustomRoleV2,
@@ -53,12 +54,14 @@ from management.models import (
     Role,
     Workspace,
 )
+from management.permission.scope_service import Scope
 from management.principal.model import Principal
 from management.inventory_replicator.noop_replicator import NoopReplicator
 from management.inventory_replicator.inventory_replicator import ReplicationEventType
 from management.role.model import Access, ResourceDefinition
 from management.role.v2_model import SeededRoleV2
 from management.role_binding.model import RoleBinding
+from management.role_binding.service import RoleBindingService
 from management.role.inventory_api_dual_write_handler import (
     InventoryApiDualWriteHandler,
     SeedingInventoryApiDualWriteHandler,
@@ -96,7 +99,7 @@ from kessel.inventory.v1beta2.check_request_pb2 import CheckRequest
 from tests.identity_request import IdentityRequest, TransactionalIdentityRequest
 from tests.management.role.test_dual_write import RbacFixture
 from tests.rbac.test_middleware import EnvironmentVarGuard
-from tests.v2_util import seed_v2_role_from_v1, bootstrap_tenant_for_v2_test
+from tests.v2_util import bootstrap_tenant_for_v2_test, seed_default_binding_roles_for_v2_test, seed_v2_role_from_v1
 
 
 class BaseInternalViewsetTests(IdentityRequest):
@@ -6714,6 +6717,7 @@ class InternalOptInViewsetTests(BaseInternalViewsetTests):
     def setUp(self):
         super().setUp()
         bootstrap_tenant_for_v2_test(self.tenant)
+        seed_default_binding_roles_for_v2_test()
 
         self.url = self._url_for(self.tenant.org_id)
 
@@ -6753,6 +6757,56 @@ class InternalOptInViewsetTests(BaseInternalViewsetTests):
         response = self._patch({"v2_opted_in": True})
         self.assertEqual(response.status_code, status.HTTP_422_UNPROCESSABLE_ENTITY)
         self.assertFalse(is_v2_opted_in(self.tenant))
+
+    def test_opt_in_missing_default_group(self):
+        with patch(
+            "management.role_binding.service.RoleBindingService._create_all_default_bindings",
+            side_effect=DefaultGroupNotAvailableError("Platform roles not available"),
+        ):
+            response = self._patch({"v2_opted_in": True})
+
+        self.assertEqual(response.status_code, status.HTTP_422_UNPROCESSABLE_ENTITY)
+        self.assertEqual(json.loads(response.content), {"error": "Platform roles not available"})
+        self.assertFalse(is_v2_opted_in(self.tenant))
+
+    def test_opt_in_missing_default_group_without_message(self):
+        with patch(
+            "management.role_binding.service.RoleBindingService._create_all_default_bindings",
+            side_effect=DefaultGroupNotAvailableError(),
+        ):
+            response = self._patch({"v2_opted_in": True})
+
+        self.assertEqual(response.status_code, status.HTTP_422_UNPROCESSABLE_ENTITY)
+        self.assertEqual(json.loads(response.content), {"error": "Platform default group not available"})
+        self.assertFalse(is_v2_opted_in(self.tenant))
+
+    def test_opt_in_missing_workspace(self):
+        get_resource_for_scope = RoleBindingService(self.tenant)._get_resource_for_scope
+
+        def resolve_resource(scope):
+            if scope == Scope.DEFAULT:
+                return ("workspace", None)
+            return get_resource_for_scope(scope)
+
+        with patch.object(RoleBindingService, "_get_resource_for_scope", side_effect=resolve_resource):
+            response = self._patch({"v2_opted_in": True})
+
+        self.assertEqual(response.status_code, status.HTTP_422_UNPROCESSABLE_ENTITY)
+        data = json.loads(response.content)
+        self.assertIn("Failed to create default bindings", data["error"])
+        self.assertIn("Missing default workspace", data["error"])
+        self.assertFalse(is_v2_opted_in(self.tenant))
+
+    def test_unexpected_binding_failure_propagates(self):
+        for error in (OperationalError("database failure"), RuntimeError("unexpected failure")):
+            with (
+                self.subTest(error=error),
+                patch.object(RoleBindingService, "_create_all_default_bindings", side_effect=error),
+            ):
+                with self.assertRaises(type(error)) as raised:
+                    self._patch({"v2_opted_in": True})
+                self.assertIs(raised.exception, error)
+                self.assertFalse(is_v2_opted_in(self.tenant))
 
     def test_opt_out(self):
         set_v2_opt_in_state(self.tenant, True)
