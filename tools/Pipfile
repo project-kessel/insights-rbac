@@ -5,7 +5,7 @@ name = "pypi"
 
 [packages]
 pre-commit = "==4.7.0"
-tox = "==4.67.13"
+tox = "==4.68.0"
 
 [requires]
 python_version = "3.12"
