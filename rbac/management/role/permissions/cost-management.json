@@ -1,0 +1,25 @@
+{
+    "*": [
+        {
+            "verb": "read"
+        },
+        {
+            "verb": "*"
+        }
+    ],
+    "cost_model": [
+        {
+            "verb": "*"
+        }
+    ],
+    "aws.account": [
+        {
+            "verb": "*"
+        }
+    ],
+    "openshift.cluster": [
+        {
+            "verb": "*"
+        }
+    ]
+}

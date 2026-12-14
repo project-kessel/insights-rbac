@@ -35,7 +35,7 @@ from management.group.definer import seed_group
 from management.group.platform import GlobalPolicyIdService
 from management.models import Group, Permission, Principal, Workspace
 from management.permission.scope_service import CONCRETE_SCOPES, Scope
-from management.role.definer import seed_roles
+from management.role.definer import seed_permissions, seed_roles
 from management.role.platform import platform_v2_role_uuid_for
 from management.role.v2_model import PlatformRoleV2, RoleV2, SeededRoleV2
 from management.role.v2_service import RoleV2Service
@@ -3244,6 +3244,7 @@ class DefaultBindingsAPITests(TestCase):
 
         # Seed platform roles and default groups (required for default bindings)
         # Moved to setUp() instead of setUpClass() to avoid race conditions in parallel test execution
+        seed_permissions()
         seed_roles()
         seed_group()
 

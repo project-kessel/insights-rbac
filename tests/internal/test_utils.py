@@ -23,50 +23,49 @@ from unittest.mock import patch
 
 from django.test import TestCase, override_settings
 from django.utils import timezone
-
-from api.cross_access.model import CrossAccountRequest
-from api.cross_access.inventory_api_dual_write_cross_access_handler import InventoryApiDualWriteCrossAccessHandler
+from internal.utils import (
+    clean_invalid_workspace_resource_definitions,
+    expire_orphaned_cross_account_requests,
+    remove_unassigned_system_binding_mappings,
+    replicate_missing_binding_tuples,
+)
 from management.group.definer import seed_group
-from management.group.model import Group
 from management.group.inventory_api_dual_write_group_handler import InventoryApiDualWriteGroupHandler
-from management.models import BindingMapping, Workspace, Access, Permission
+from management.group.model import Group
+from management.inventory_replicator.inventory_replicator import ReplicationEventType
+from management.inventory_replicator.noop_replicator import NoopReplicator
+from management.models import Access, BindingMapping, Permission, Workspace
 from management.permission.scope_service import CONCRETE_SCOPES, Scope
 from management.policy.model import Policy
 from management.principal.model import Principal
-from management.inventory_replicator.noop_replicator import NoopReplicator
-from management.inventory_replicator.inventory_replicator import ReplicationEventType
-from management.role.definer import seed_roles
-from management.role.model import Role, ResourceDefinition
+from management.role.definer import seed_permissions, seed_roles
+from management.role.model import ResourceDefinition, Role
 from management.role.v2_model import RoleV2
 from management.role.v2_service import RoleV2Service
 from management.role_binding.model import RoleBinding, RoleBindingGroup, RoleBindingPrincipal
-from management.role_binding.service import RoleBindingService, CreateBindingRequest
+from management.role_binding.service import CreateBindingRequest, RoleBindingService
 from management.tenant_mapping.model import DefaultAccessType, TenantMapping
 from management.tenant_mapping.v2_activation import ensure_v2_write_activated
 from management.tenant_service import V2TenantBootstrapService
 from migration_tool.in_memory_tuples import (
-    InMemoryTuples,
     InMemoryRelationReplicator,
+    InMemoryTuples,
     all_of,
-    resource,
     relation,
-    subject,
+    resource,
     resource_type,
+    subject,
 )
-from api.models import Tenant
-from internal.utils import (
-    replicate_missing_binding_tuples,
-    clean_invalid_workspace_resource_definitions,
-    remove_unassigned_system_binding_mappings,
-    expire_orphaned_cross_account_requests,
-)
-from migration_tool.models import V2role, V2rolebinding, V2boundresource
+from migration_tool.models import V2boundresource, V2role, V2rolebinding
 from migration_tool.utils import create_relationship
-from rbac.settings import ROOT_SCOPE_PERMISSIONS, TENANT_SCOPE_PERMISSIONS
-from tests.management.role.test_dual_write import DualWriteTestCase
 from tests.identity_request import IdentityRequest
-from tests.util import assert_v2_tuples_consistent, assert_v1_v2_tuples_fully_consistent
-from tests.v2_util import seed_v2_role_from_v1, bootstrap_tenant_for_v2_test
+from tests.management.role.test_dual_write import DualWriteTestCase
+from tests.util import assert_v1_v2_tuples_fully_consistent
+from tests.v2_util import bootstrap_tenant_for_v2_test, seed_v2_role_from_v1
+
+from api.cross_access.inventory_api_dual_write_cross_access_handler import InventoryApiDualWriteCrossAccessHandler
+from api.cross_access.model import CrossAccountRequest
+from api.models import Tenant
 
 
 @override_settings(ATOMIC_RETRY_DISABLED=True, REPLICATION_TO_RELATION_ENABLED=True)
@@ -225,6 +224,7 @@ class ReplicateMissingBindingTuplesTest(TestCase):
 
     @patch("management.inventory_replicator.outbox_replicator.OutboxReplicator.replicate")
     def test_replicate_v2_binding(self, mock_replicate):
+        seed_permissions()
         seed_roles()
 
         mock_replicate.side_effect = InMemoryRelationReplicator(self.tuples).replicate
@@ -323,6 +323,7 @@ class ReplicateMissingBindingTuplesTest(TestCase):
 
         # Ensure platform-default roles and groups exist, since we will not create default access RoleBindings if we
         # can't find them.
+        seed_permissions()
         seed_roles()
         seed_group()
 

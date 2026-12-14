@@ -25,7 +25,7 @@ from management.inventory_replicator.inventory_replicator import ReplicationEven
 from management.inventory_replicator.outbox_replicator import OutboxReplicator
 from management.models import Group, Permission, Workspace
 from management.permission.scope_service import ImplicitResourceService, PermissionScopeCache, permission_scope_cache
-from management.role.definer import seed_roles
+from management.role.definer import seed_permissions, seed_roles
 from management.role.v2_exceptions import (
     CustomRoleRequiredError,
     InvalidRolePermissionsError,
@@ -650,6 +650,7 @@ class RoleV2ServiceTests(IdentityRequest):
         self.assertIn(str(fake_uuid), str(context.exception))
 
     def test_update_seeded_fails(self):
+        seed_permissions()
         seed_roles()
 
         seeded_role = SeededRoleV2.objects.first()
@@ -726,6 +727,7 @@ class RoleV2ServiceTests(IdentityRequest):
     def test_delete_seeded_role(self):
         """Test that a seeded role cannot be deleted."""
         # Create some seeded roles.
+        seed_permissions()
         seed_roles()
 
         seeded_role = SeededRoleV2.objects.first()
@@ -745,6 +747,7 @@ class RoleV2ServiceTests(IdentityRequest):
     def test_delete_platform_role(self):
         """Test that a platform role cannot be deleted."""
         # Create platform roles.
+        seed_permissions()
         seed_roles()
 
         platform_role = PlatformRoleV2.objects.first()
