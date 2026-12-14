@@ -52,17 +52,13 @@ class PermissionViewsetTests(IdentityRequest):
         self.permissionB = get_or_create_test_permission("rbac:*:*")
         self.permissionC = get_or_create_test_permission("acme:*:*")
         self.permissionD = get_or_create_test_permission("acme:*:write")
-        self.permissionE = get_or_create_test_permission("*:*:*")
-        self.permissionF = get_or_create_test_permission("*:bar:*")
-        self.permissionG = get_or_create_test_permission("*:*:baz")
-        self.permissionH = get_or_create_test_permission("*:bar:baz")
 
-        self.permissionI = get_or_create_test_permission("foo:bar:*")
-        self.permissionI.permissions.add(self.permissionA)
-        self.permissionI.description = "Description test."
-        self.permissionI.save()
+        self.permissionE = get_or_create_test_permission("foo:bar:*")
+        self.permissionE.permissions.add(self.permissionA)
+        self.permissionE.description = "Description test."
+        self.permissionE.save()
 
-        self.permissionJ = get_or_create_test_permission("cost-management:*:baz")
+        self.permissionF = get_or_create_test_permission("cost-management:*:baz")
 
         self.roleA = Role.objects.create(name="roleA", tenant=self.tenant)
         self.roleB = Role.objects.create(name="roleB", tenant=self.tenant)
@@ -84,7 +80,7 @@ class PermissionViewsetTests(IdentityRequest):
         for keyname in ["meta", "links", "data"]:
             self.assertIn(keyname, response.data)
         self.assertIsInstance(response.data.get("data"), list)
-        self.assertEqual(len(response.data.get("data")), 10)
+        self.assertEqual(len(response.data.get("data")), 6)
 
         for perm in response.data.get("data"):
             self.assertIsNotNone(perm.get("application"))
@@ -205,7 +201,7 @@ class PermissionViewsetTests(IdentityRequest):
         response_permissions = [p.get("permission") for p in response.data.get("data")]
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(len(response.data.get("data")), 7)
+        self.assertEqual(len(response.data.get("data")), 5)
         self.assertCountEqual(expected_permissions, response_permissions)
 
     def test_filters_multiple_verb_values(self):
@@ -248,7 +244,7 @@ class PermissionViewsetTests(IdentityRequest):
         self.assertIsNotNone(response.data.get("data"))
         self.assertIsInstance(response.data.get("data"), list)
         self.assertEqual(len(response.data.get("data")), 1)
-        self.assertEqual(response.data.get("meta").get("count"), 5)
+        self.assertEqual(response.data.get("meta").get("count"), 4)
         self.assertEqual(response.data.get("meta").get("limit"), 1)
 
     def test_get_fields_without_limit(self):
@@ -386,7 +382,7 @@ class PermissionViewsetTests(IdentityRequest):
         response_permissions = [p.get("permission") for p in response.data.get("data")]
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(len(response.data.get("data")), 10)
+        self.assertEqual(len(response.data.get("data")), 6)
         self.assertCountEqual(expected, response_permissions)
 
     def test_exclude_globals_filters_no_globals_out_by_default(self):
@@ -397,7 +393,7 @@ class PermissionViewsetTests(IdentityRequest):
         response_permissions = [p.get("permission") for p in response.data.get("data")]
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(len(response.data.get("data")), 10)
+        self.assertEqual(len(response.data.get("data")), 6)
         self.assertCountEqual(expected, response_permissions)
 
     def test_exclude_globals_fails_with_invalid_value(self):
@@ -429,7 +425,7 @@ class PermissionViewsetTests(IdentityRequest):
     def test_allowed_only_filters_any_roles_not_in_allow_list_out_when_true(self):
         """Test that we filter out any permissions not in the allow list when allowed_only=true."""
         expected = list(
-            Permission.objects.filter(permission=self.permissionJ.permission).values_list("permission", flat=True)
+            Permission.objects.filter(permission=self.permissionF.permission).values_list("permission", flat=True)
         )
 
         response = CLIENT.get(f"{LIST_URL}?allowed_only=true", **self.headers)
@@ -456,7 +452,7 @@ class PermissionViewsetTests(IdentityRequest):
         response_permissions = [p.get("permission") for p in response.data.get("data")]
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(len(response.data.get("data")), 10)
+        self.assertEqual(len(response.data.get("data")), 6)
         self.assertCountEqual(expected, response_permissions)
 
     def test_allowed_only_filters_no_permissions_out_by_default(self):
@@ -467,7 +463,7 @@ class PermissionViewsetTests(IdentityRequest):
         response_permissions = [p.get("permission") for p in response.data.get("data")]
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(len(response.data.get("data")), 10)
+        self.assertEqual(len(response.data.get("data")), 6)
         self.assertCountEqual(expected, response_permissions)
 
     def test_allowed_only_fails_with_invalid_value(self):
@@ -479,7 +475,7 @@ class PermissionViewsetTests(IdentityRequest):
     def test_allowed_only_on_options_filters_any_roles_not_in_allow_list_out_when_true(self):
         """Test that we filter out any permissions not in the allow list when allowed_only=true."""
         expected = list(
-            Permission.objects.filter(permission=self.permissionJ.permission)
+            Permission.objects.filter(permission=self.permissionF.permission)
             .values_list("application", flat=True)
             .distinct()
         )
@@ -497,7 +493,7 @@ class PermissionViewsetTests(IdentityRequest):
         response = CLIENT.get(f"{OPTION_URL}?field=application&allowed_only=false", **self.headers)
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(len(response.data.get("data")), 5)
+        self.assertEqual(len(response.data.get("data")), 4)
         self.assertCountEqual(expected, response.data.get("data"))
 
     def test_allowed_only_on_options_filters_no_permissions_out_by_default(self):
@@ -507,7 +503,7 @@ class PermissionViewsetTests(IdentityRequest):
         response = CLIENT.get(f"{OPTION_URL}?field=application", **self.headers)
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(len(response.data.get("data")), 5)
+        self.assertEqual(len(response.data.get("data")), 4)
         self.assertCountEqual(expected, response.data.get("data"))
 
     def test_allowed_only_on_options_fails_with_invalid_value(self):

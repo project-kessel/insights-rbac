@@ -1083,7 +1083,7 @@ class AccessHandlingTest(TestCase):
         group.principals.add(principal)
         group.save()
         role = Role.objects.create(name="role1", tenant=self.tenant)
-        perm = get_or_create_test_permission("rbac:group:foo:bar")
+        perm = get_or_create_test_permission("rbac:group:quang")
         Access.objects.create(permission=perm, role=role, tenant=self.tenant)
         perm2 = get_or_create_test_permission("rbac:group:write")
         access = Access.objects.create(permission=perm2, role=role, tenant=self.tenant)

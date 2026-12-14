@@ -92,10 +92,6 @@ class BindingScopeMigrationAPITest(TestCase):
         self.root_workspace = bootstrap_result.root_workspace
         self.default_workspace = bootstrap_result.default_workspace
 
-        # Create permissions
-        self.default_permission = get_or_create_test_permission("inventory:hosts:read")
-        self.root_permission = get_or_create_test_permission("rbac:group:read")
-
     def tearDown(self):
         with self.subTest(msg="V2 consistency"):
             assert_v1_v2_locally_consistent(test=self)

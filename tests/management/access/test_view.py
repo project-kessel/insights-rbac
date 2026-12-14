@@ -73,7 +73,7 @@ class AccessViewTests(IdentityRequest):
         self.test_group.save()
         self.test_group.principals.add(self.test_principal)
         self.test_group.save()
-        self.test_permission = get_or_create_test_permission("app:test_*:test_*")
+        self.test_permission = get_or_create_test_permission("app:test:*")
         get_or_create_test_permission("app:test_foo:test_bar")
         user_data = {"username": "test_user", "email": "test@gmail.com"}
         request_context = self._create_request_context(
