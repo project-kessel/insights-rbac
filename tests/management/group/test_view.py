@@ -20,7 +20,7 @@ import functools
 import json
 import random
 from datetime import timedelta
-from unittest.mock import call, patch, ANY, Mock
+from unittest.mock import ANY, Mock, call, patch
 from uuid import uuid4
 
 from django.conf import settings
@@ -29,8 +29,6 @@ from django.db.utils import OperationalError
 from django.test.utils import CaptureQueriesContext, override_settings
 from django.urls import reverse
 from django.utils import timezone
-from psycopg2.errors import DeadlockDetected, SerializationFailure
-
 from management.atomic_transactions import _is_serialization_or_deadlock
 from management.cache import TenantCache
 from management.group.definer import add_roles
@@ -38,7 +36,6 @@ from management.group.serializer import GroupInputSerializer
 from management.group.view import GroupViewSet
 from management.inventory_replicator.inventory_replicator import ReplicationEventType
 from management.inventory_replicator.noop_replicator import NoopReplicator
-from management.principal.it_service_mocks import MOCK_SERVICE_ACCOUNT_TYPE_SERVICE_ACCESS_TOKEN
 from management.models import (
     Access,
     BindingMapping,
@@ -51,6 +48,7 @@ from management.models import (
     Role,
     Workspace,
 )
+from management.principal.it_service_mocks import MOCK_SERVICE_ACCOUNT_TYPE_SERVICE_ACCESS_TOKEN
 from management.role.inventory_api_dual_write_handler import InventoryApiDualWriteHandler
 from management.role.v2_model import CustomRoleV2
 from management.tenant_mapping.model import TenantMapping
@@ -64,6 +62,7 @@ from migration_tool.in_memory_tuples import (
     resource,
     subject,
 )
+from psycopg2.errors import DeadlockDetected, SerializationFailure
 from rest_framework import status
 from rest_framework.response import Response
 from rest_framework.test import APIClient
@@ -72,7 +71,7 @@ from tests.identity_request import IdentityRequest
 from tests.management.role.test_dual_write import RbacFixture
 from tests.management.role.test_view import find_in_list, relation_api_tuple
 from tests.util import assert_v1_v2_tuples_fully_consistent
-from tests.v2_util import seed_v2_role_from_v1
+from tests.v2_util import get_or_create_test_permission, seed_v2_role_from_v1
 
 from api.cross_access.model import CrossAccountRequest
 from api.cross_access.util import check_cross_request_expiry
@@ -1555,7 +1554,7 @@ class GroupViewsetTests(IdentityRequest):
             # Ensure this role is in the root scope.
             default_role.access.create(
                 tenant=self.public_tenant,
-                permission=Permission.objects.create(tenant=self.public_tenant, permission="root:resource:verb"),
+                permission=get_or_create_test_permission("root:resource:verb"),
             )
 
             # We use a system role for this test because the test roles created in setUp do not go through the normal
@@ -1782,7 +1781,7 @@ class GroupViewsetTests(IdentityRequest):
 
             default_role_to_keep_in_group.access.create(
                 tenant=self.public_tenant,
-                permission=Permission.objects.create(tenant=self.public_tenant, permission="tenant:resource:verb"),
+                permission=get_or_create_test_permission("tenant:resource:verb"),
             )
 
             seed_v2_role_from_v1(default_role)
@@ -5927,13 +5926,7 @@ class GroupViewNonAdminTests(IdentityRequest):
     def _create_group_with_user_access_administrator_role(tenant: Tenant) -> Group:
         """Create a group with an associated User Access Administrator role."""
         # Replicate a "User Access Administrator" permission.
-        rbac_user_access_admin_permission = Permission()
-        rbac_user_access_admin_permission.application = "rbac"
-        rbac_user_access_admin_permission.permission = "rbac:*:*"
-        rbac_user_access_admin_permission.resource_type = "*"
-        rbac_user_access_admin_permission.tenant = tenant
-        rbac_user_access_admin_permission.verb = "*"
-        rbac_user_access_admin_permission.save()
+        rbac_user_access_admin_permission = get_or_create_test_permission("rbac:*:*")
 
         # Replicate a "User Access Administrator" role.
         user_access_admin_role = Role()
@@ -6719,7 +6712,7 @@ class GroupViewNonAdminTests(IdentityRequest):
 
     @patch("management.group.inventory_api_dual_write_subject_handler.OutboxReplicator._save_replication_event")
     def test_add_and_remove_role_to_group(self, mock_method):
-        Permission.objects.create(permission="app:inventory:read", tenant=self.tenant)
+        get_or_create_test_permission("app:inventory:read")
 
         # Use a valid UUID for workspace ID (group.id requires UUID validation)
         test_workspace_id = str(self.default_workspace.id)
@@ -8484,7 +8477,7 @@ class GroupViewNonAdminTests(IdentityRequest):
 
         # Create a group with RBAC viewer role
         group_with_RBAC_viewer = Group.objects.create(name="test group", tenant=self.tenant)
-        permission = Permission.objects.create(permission="rbac:principal:read", tenant=self.tenant)
+        permission = get_or_create_test_permission("rbac:principal:read")
         role = Role.objects.create(tenant=self.tenant, name="User Access principal viewer")
         access = Access.objects.create(permission=permission, role=role, tenant=self.tenant)
         policy = Policy.objects.create(group=group_with_RBAC_viewer, name="RBAC viewer policy", tenant=self.tenant)

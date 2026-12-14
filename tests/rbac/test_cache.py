@@ -24,6 +24,7 @@ from django.conf import settings
 from django.test import TestCase, override_settings
 from management.cache import TenantCache
 from management.models import Access, Group, Permission, Policy, Principal, ResourceDefinition, Role
+from tests.v2_util import get_or_create_test_permission
 
 from api.models import Tenant
 from rbac.settings import ACCESS_CACHE_ENABLED
@@ -218,7 +219,7 @@ class AccessCacheTest(TestCase):
 
         cache.reset_mock()
         # If Access is added
-        self.permission = Permission.objects.create(permission="foo:*:*", tenant=self.tenant)
+        self.permission = get_or_create_test_permission("foo:*:*")
         self.access_a = Access.objects.create(permission=self.permission, role=self.role_a, tenant=self.tenant)
         cache.assert_called_once()
         cache.assert_called_once_with(self.principal_a.uuid)

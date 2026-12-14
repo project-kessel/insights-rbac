@@ -21,12 +21,13 @@ from unittest.mock import patch
 from django.db.models import Q
 from django.test.utils import override_settings
 from django.urls import reverse
+from management.models import Access, Group, Permission, Policy, Principal, Role
 from rest_framework import status
 from rest_framework.test import APIClient
+from tests.identity_request import IdentityRequest
+from tests.v2_util import get_or_create_test_permission
 
 from api.models import User
-from management.models import Group, Permission, Policy, Principal, Role, Access
-from tests.identity_request import IdentityRequest
 
 OPTION_URL = reverse("v1_management:permission-options")
 LIST_URL = reverse("v1_management:permission-list")
@@ -47,19 +48,21 @@ class PermissionViewsetTests(IdentityRequest):
 
         self.display_fields = {"application", "resource_type", "verb", "permission"}
 
-        self.permissionA = Permission.objects.create(permission="rbac:roles:read", tenant=self.tenant)
-        self.permissionB = Permission.objects.create(permission="rbac:*:*", tenant=self.tenant)
-        self.permissionC = Permission.objects.create(permission="acme:*:*", tenant=self.tenant)
-        self.permissionD = Permission.objects.create(permission="acme:*:write", tenant=self.tenant)
-        self.permissionE = Permission.objects.create(permission="*:*:*", tenant=self.tenant)
-        self.permissionF = Permission.objects.create(permission="*:bar:*", tenant=self.tenant)
-        self.permissionG = Permission.objects.create(permission="*:*:baz", tenant=self.tenant)
-        self.permissionH = Permission.objects.create(permission="*:bar:baz", tenant=self.tenant)
-        self.permissionI = Permission.objects.create(
-            permission="foo:bar:*", description="Description test.", tenant=self.tenant
-        )
+        self.permissionA = get_or_create_test_permission("rbac:roles:read")
+        self.permissionB = get_or_create_test_permission("rbac:*:*")
+        self.permissionC = get_or_create_test_permission("acme:*:*")
+        self.permissionD = get_or_create_test_permission("acme:*:write")
+        self.permissionE = get_or_create_test_permission("*:*:*")
+        self.permissionF = get_or_create_test_permission("*:bar:*")
+        self.permissionG = get_or_create_test_permission("*:*:baz")
+        self.permissionH = get_or_create_test_permission("*:bar:baz")
+
+        self.permissionI = get_or_create_test_permission("foo:bar:*")
         self.permissionI.permissions.add(self.permissionA)
-        self.permissionJ = Permission.objects.create(permission="cost-management:*:baz", tenant=self.tenant)
+        self.permissionI.description = "Description test."
+        self.permissionI.save()
+
+        self.permissionJ = get_or_create_test_permission("cost-management:*:baz")
 
         self.roleA = Role.objects.create(name="roleA", tenant=self.tenant)
         self.roleB = Role.objects.create(name="roleB", tenant=self.tenant)
@@ -545,7 +548,7 @@ class PermissionViewsetTestsNonAdmin(IdentityRequest):
         request = self.request_context["request"]
         self.headers = request.META
 
-        self.permission = Permission.objects.create(permission="rbac:roles:read", tenant=self.tenant)
+        self.permission = get_or_create_test_permission("rbac:roles:read")
         self.permission.save()
 
     def tearDown(self):
@@ -562,7 +565,7 @@ class PermissionViewsetTestsNonAdmin(IdentityRequest):
         # Create admin group and add rbac admin permission to it
         group = Group.objects.create(name="Admin_group", tenant=self.tenant)
         policy = Policy.objects.create(name="Admin_policy", tenant=self.tenant, group=group)
-        permission = Permission.objects.create(permission="rbac:*:*", tenant=self.tenant)
+        permission = get_or_create_test_permission("rbac:*:*")
         admin_role = Role.objects.create(name="Admin_role", tenant=self.tenant)
         access = Access.objects.create(permission=permission, role=admin_role, tenant=self.tenant)
         policy.roles.add(admin_role)

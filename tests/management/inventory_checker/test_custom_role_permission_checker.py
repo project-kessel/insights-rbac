@@ -21,6 +21,7 @@ from unittest.mock import MagicMock, patch
 from management.inventory_checker.inventory_api_check import CustomRolePermissionChecker
 from management.models import CustomRoleV2, Permission
 from tests.identity_request import IdentityRequest
+from tests.v2_util import get_or_create_test_permission
 
 RELATIONS_CHANNEL_PATH = "management.inventory_checker.inventory_api_check.create_client_channel_inventory"
 RELATIONS_STUB_PATH = (
@@ -43,18 +44,9 @@ class CustomRolePermissionCheckerTest(IdentityRequest):
         )
 
         # Create permissions
-        self.perm1 = Permission.objects.create(
-            permission="inventory:hosts:read",
-            tenant=self.tenant,
-        )
-        self.perm2 = Permission.objects.create(
-            permission="inventory:hosts:write",
-            tenant=self.tenant,
-        )
-        self.perm3 = Permission.objects.create(
-            permission="inventory:groups:read",
-            tenant=self.tenant,
-        )
+        self.perm1 = get_or_create_test_permission("inventory:hosts:read")
+        self.perm2 = get_or_create_test_permission("inventory:hosts:write")
+        self.perm3 = get_or_create_test_permission("inventory:groups:read")
 
         self.checker = CustomRolePermissionChecker()
 

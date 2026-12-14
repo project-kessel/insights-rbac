@@ -16,34 +16,39 @@
 #
 """Test the internal viewset."""
 
-from abc import abstractmethod
+import json
 import logging
+import uuid
+from abc import abstractmethod
+from datetime import timedelta
+from unittest.mock import MagicMock, patch
 
+import pytz
 from django.conf import settings
 from django.db import transaction
 from django.db.models import Count
-from rest_framework import status
-from rest_framework.test import APIClient
 from django.test import override_settings
 from django.urls import reverse
-from datetime import timedelta
-
 from django.utils import timezone
-from unittest.mock import MagicMock
-from unittest.mock import patch
-from kessel.inventory.v1beta2 import check_response_pb2, allowed_pb2
-import pytz
-import json
-import uuid
 from grpc import RpcError
-from api.cross_access.model import CrossAccountRequest
-from api.models import User, Tenant
-from api.utils import reset_imported_tenants
+from kessel.inventory.v1beta2 import (
+    allowed_pb2,
+    check_response_pb2,
+    inventory_service_pb2_grpc,
+    reporter_reference_pb2,
+    resource_reference_pb2,
+    streamed_list_objects_response_pb2,
+    streamed_list_subjects_response_pb2,
+    subject_reference_pb2,
+)
+from kessel.inventory.v1beta2.check_request_pb2 import CheckRequest
 from management.audit_log.model import AuditLog
 from management.cache import TenantCache
 from management.group.inventory_api_dual_write_group_handler import (
     InventoryApiDualWriteGroupHandler,
 )
+from management.inventory_replicator.inventory_replicator import ReplicationEventType
+from management.inventory_replicator.noop_replicator import NoopReplicator
 from management.models import (
     BindingMapping,
     CustomRoleV2,
@@ -54,49 +59,42 @@ from management.models import (
     Workspace,
 )
 from management.principal.model import Principal
-from management.inventory_replicator.noop_replicator import NoopReplicator
-from management.inventory_replicator.inventory_replicator import ReplicationEventType
-from management.role.model import Access, ResourceDefinition
-from management.role.v2_model import SeededRoleV2
-from management.role_binding.model import RoleBinding
 from management.role.inventory_api_dual_write_handler import (
     InventoryApiDualWriteHandler,
     SeedingInventoryApiDualWriteHandler,
 )
+from management.role.model import Access, ResourceDefinition
 from management.role.user_source import SourceKey
+from management.role.v2_model import SeededRoleV2
+from management.role_binding.model import RoleBinding
 from management.tenant_mapping.model import TenantMapping
 from management.tenant_mapping.v2_activation import (
+    ensure_v2_write_activated,
     is_v2_opted_in,
     set_v2_opt_in_state,
-    ensure_v2_write_activated,
 )
 from management.tenant_service.v1 import V1TenantBootstrapService
 from management.tenant_service.v2 import V2TenantBootstrapService
 from management.workspace.model import Workspace
 from migration_tool.in_memory_tuples import (
-    all_of,
     InMemoryRelationReplicator,
     InMemoryTuples,
+    all_of,
     relation,
     resource,
     subject,
 )
 from migration_tool.utils import create_relationship
-from kessel.inventory.v1beta2 import (
-    inventory_service_pb2_grpc,
-    reporter_reference_pb2,
-    resource_reference_pb2,
-    subject_reference_pb2,
-    streamed_list_objects_response_pb2,
-    streamed_list_subjects_response_pb2,
-    check_response_pb2,
-    allowed_pb2,
-)
-from kessel.inventory.v1beta2.check_request_pb2 import CheckRequest
+from rest_framework import status
+from rest_framework.test import APIClient
 from tests.identity_request import IdentityRequest, TransactionalIdentityRequest
 from tests.management.role.test_dual_write import RbacFixture
 from tests.rbac.test_middleware import EnvironmentVarGuard
-from tests.v2_util import seed_v2_role_from_v1, bootstrap_tenant_for_v2_test
+from tests.v2_util import bootstrap_tenant_for_v2_test, get_or_create_test_permission, seed_v2_role_from_v1
+
+from api.cross_access.model import CrossAccountRequest
+from api.models import Tenant, User
+from api.utils import reset_imported_tenants
 
 
 class BaseInternalViewsetTests(IdentityRequest):
@@ -994,7 +992,7 @@ class InternalViewsetTests(BaseInternalViewsetTests):
         )
         self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
 
-        Permission.objects.create(permission="rbac:roles:write", tenant=self.tenant)
+        get_or_create_test_permission("rbac:roles:write")
         response = self.client.delete(
             "/_private/api/utils/permission/?permission=rbac:roles:write",
             **self.request.META,
@@ -2780,13 +2778,13 @@ class InternalViewsetUserLookupTests(BaseInternalViewsetTests):
         test_group.policies.add(test_policy)
 
         # and finally add some permissions to our test roles
-        test_perm1 = Permission.objects.create(permission="app:res1:*", tenant=tenant)
-        test_perm2 = Permission.objects.create(permission="app:res2:*", tenant=tenant)
+        test_perm1 = get_or_create_test_permission("app:res1:*")
+        test_perm2 = get_or_create_test_permission("app:res2:*")
         Access.objects.create(permission=test_perm1, role=test_role1, tenant=tenant)
         Access.objects.create(permission=test_perm2, role=test_role1, tenant=tenant)
 
-        test_perm3 = Permission.objects.create(permission="app:res3:read", tenant=tenant)
-        test_perm4 = Permission.objects.create(permission="app:res3:write", tenant=tenant)
+        test_perm3 = get_or_create_test_permission("app:res3:read")
+        test_perm4 = get_or_create_test_permission("app:res3:write")
         Access.objects.create(permission=test_perm3, role=test_role2, tenant=tenant)
         Access.objects.create(permission=test_perm4, role=test_role2, tenant=tenant)
 
@@ -3498,13 +3496,7 @@ class FixMissingBindingBaseTuplesTests(BaseInternalViewsetTests):
             system=True,
             tenant=self.public_tenant,
         )
-        perm = Permission.objects.create(
-            permission="test:resource:read",
-            application="test",
-            resource_type="resource",
-            verb="read",
-            tenant=self.public_tenant,
-        )
+        perm = get_or_create_test_permission("test:resource:read")
         Access.objects.create(role=role, permission=perm, tenant=self.public_tenant)
 
         seed_v2_role_from_v1(role)
@@ -3612,13 +3604,7 @@ class CleanInvalidWorkspaceResourceDefinitionsTests(BaseInternalViewsetTests):
 
         # Create a custom role
         role = Role.objects.create(name="Test Role Invalid Workspaces", system=False, tenant=self.tenant)
-        perm = Permission.objects.create(
-            permission="inventory:groups:read",
-            application="inventory",
-            resource_type="groups",
-            verb="read",
-            tenant=self.tenant,
-        )
+        perm = get_or_create_test_permission("inventory:groups:read")
         access = Access.objects.create(role=role, permission=perm, tenant=self.tenant)
 
         # Create workspace hierarchy (need both root and default for dual write handler)
@@ -3755,8 +3741,8 @@ class InternalViewsetResourceDefinitionTests(IdentityRequest):
         self.test_group.save()
         self.test_group.principals.add(self.test_principal)
         self.test_group.save()
-        self.test_permission = Permission.objects.create(permission="app:test_*:test_*", tenant=self.test_tenant)
-        Permission.objects.create(permission="app:test_foo:test_bar", tenant=self.test_tenant)
+        self.test_permission = get_or_create_test_permission("app:test_*:test_*")
+        get_or_create_test_permission("app:test_foo:test_bar")
         user_data = {"username": "test_user", "email": "test@gmail.com"}
         request_context = self._create_request_context(
             {"account_id": "1111111", "tenant_name": "acct1111111", "org_id": "100001"},
@@ -3785,8 +3771,8 @@ class InternalViewsetResourceDefinitionTests(IdentityRequest):
         self.group.save()
         self.group.principals.add(self.principal)
         self.group.save()
-        self.permission = Permission.objects.create(permission="app:*:*", tenant=self.tenant)
-        Permission.objects.create(permission="app:foo:bar", tenant=self.tenant)
+        self.permission = get_or_create_test_permission("app:*:*")
+        get_or_create_test_permission("app:foo:bar")
         tenant_root_workspace, _ = Workspace.objects.get_or_create(
             tenant=self.tenant,
             type=Workspace.Types.ROOT,
@@ -3826,7 +3812,7 @@ class InternalViewsetResourceDefinitionTests(IdentityRequest):
 
     def create_platform_default_resource(self):
         """Setup default group and role."""
-        default_permission = Permission.objects.create(permission="default:*:*", tenant=self.tenant)
+        default_permission = get_or_create_test_permission("default:*:*")
         default_role = Role.objects.create(name="default role", platform_default=True, system=True, tenant=self.tenant)
         default_access = Access.objects.create(permission=default_permission, role=default_role, tenant=self.tenant)
         default_policy = Policy.objects.create(name="default policy", system=True, tenant=self.tenant)
@@ -3838,7 +3824,7 @@ class InternalViewsetResourceDefinitionTests(IdentityRequest):
 
     def create_role_and_permission(self, role_name, permission):
         role = Role.objects.create(name=role_name, tenant=self.tenant)
-        assigned_permission = Permission.objects.create(permission=permission, tenant=self.tenant)
+        assigned_permission = get_or_create_test_permission(permission)
         access = Access.objects.create(role=role, permission=assigned_permission, tenant=self.tenant)
         return role
 
@@ -3874,7 +3860,7 @@ class InternalViewsetResourceDefinitionTests(IdentityRequest):
     def test_get_incorrect_string_resource_definition(self):
         """Test that a string attributeFilter cannot have the in operation"""
         role = Role.objects.create(name="role_A", tenant=self.tenant)
-        perm = Permission.objects.create(permission="test_app:operation:*", tenant=self.tenant)
+        perm = get_or_create_test_permission("test_app:operation:*")
         access = Access.objects.create(permission=perm, role=role, tenant=self.tenant)
         ResourceDefinition.objects.create(
             access=access,
@@ -3922,7 +3908,7 @@ class InternalViewsetResourceDefinitionTests(IdentityRequest):
     def test_get_incorrect_list_resource_definition(self):
         """Test that a list attributeFilter cannot have the equal operation"""
         role = Role.objects.create(name="role_A", tenant=self.tenant)
-        perm = Permission.objects.create(permission="test_app:operation:*", tenant=self.tenant)
+        perm = get_or_create_test_permission("test_app:operation:*")
         access = Access.objects.create(permission=perm, role=role, tenant=self.tenant)
         ResourceDefinition.objects.create(
             access=access,
@@ -3945,7 +3931,7 @@ class InternalViewsetResourceDefinitionTests(IdentityRequest):
     def test_get_incorrect_resource_definition_with_details(self):
         """Test we can get list of invalid resource definitions with 'detail=true' query param."""
         role = Role.objects.create(name="role_A", tenant=self.tenant)
-        perm = Permission.objects.create(permission="test_app:operation:*", tenant=self.tenant)
+        perm = get_or_create_test_permission("test_app:operation:*")
         access = Access.objects.create(permission=perm, role=role, tenant=self.tenant)
         attribute_filter_data = [
             {"key": "key1_id", "operation": "equal", "value": ["value1", "value2"]},
@@ -4032,7 +4018,7 @@ class InternalViewsetResourceDefinitionTests(IdentityRequest):
     def test_patch_incorrect_string_resource_definition(self):
         """Test patching a string attributeFilter with the in operation"""
         role = Role.objects.create(name="role_A", tenant=self.tenant)
-        perm = Permission.objects.create(permission="test_app:operation:*", tenant=self.tenant)
+        perm = get_or_create_test_permission("test_app:operation:*")
         access = Access.objects.create(permission=perm, role=role, tenant=self.tenant)
         ResourceDefinition.objects.create(
             access=access,
@@ -4096,7 +4082,7 @@ class InternalViewsetResourceDefinitionTests(IdentityRequest):
     def test_patch_incorrect_list_resource_definition(self):
         """Test patching a list attributeFilter with the equal operation"""
         role = Role.objects.create(name="role_A", tenant=self.tenant)
-        perm = Permission.objects.create(permission="test_app:*:*", tenant=self.tenant)
+        perm = get_or_create_test_permission("test_app:*:*")
         access = Access.objects.create(permission=perm, role=role, tenant=self.tenant)
         ResourceDefinition.objects.create(
             access=access,
@@ -4127,7 +4113,7 @@ class InternalViewsetResourceDefinitionTests(IdentityRequest):
     def test_patch_invalid_resource_definitions_operation_equal(self):
         """Test patching a attributeFilters operation to a valid operation for 'equal'"""
         role = Role.objects.create(name="role_A", tenant=self.tenant)
-        perm = Permission.objects.create(permission="test_app:operation:*", tenant=self.tenant)
+        perm = get_or_create_test_permission("test_app:operation:*")
         access = Access.objects.create(permission=perm, role=role, tenant=self.tenant)
         ResourceDefinition.objects.create(
             access=access,
@@ -4158,7 +4144,7 @@ class InternalViewsetResourceDefinitionTests(IdentityRequest):
     def test_patch_invalid_resource_definitions_operation_equal_value_int(self):
         """Test patching a attributeFilters operation to a valid operation for 'equal' when value is int"""
         role = Role.objects.create(name="role_A", tenant=self.tenant)
-        perm = Permission.objects.create(permission="test_app:operation:*", tenant=self.tenant)
+        perm = get_or_create_test_permission("test_app:operation:*")
         access = Access.objects.create(permission=perm, role=role, tenant=self.tenant)
         ResourceDefinition.objects.create(
             access=access,
@@ -4185,7 +4171,7 @@ class InternalViewsetResourceDefinitionTests(IdentityRequest):
     def test_patch_invalid_resource_definitions_operation_in(self):
         """Test patching a attributeFilters operation to a valid operation for 'in'"""
         role = Role.objects.create(name="role_A", tenant=self.tenant)
-        perm = Permission.objects.create(permission="test_app:operation:*", tenant=self.tenant)
+        perm = get_or_create_test_permission("test_app:operation:*")
         access = Access.objects.create(permission=perm, role=role, tenant=self.tenant)
         ResourceDefinition.objects.create(
             access=access,
@@ -4217,7 +4203,7 @@ class InternalViewsetResourceDefinitionTests(IdentityRequest):
         """Test we can patch all invalid resource definitions."""
         role_name = "role_A"
         role = Role.objects.create(name=role_name, tenant=self.tenant)
-        perm = Permission.objects.create(permission="test_app:operation:*", tenant=self.tenant)
+        perm = get_or_create_test_permission("test_app:operation:*")
         access = Access.objects.create(permission=perm, role=role, tenant=self.tenant)
         attribute_filter_data = [
             {"key": "key1_id", "operation": "equal", "value": ["value1", "value2"]},
@@ -4283,7 +4269,7 @@ class InternalViewsetResourceDefinitionTests(IdentityRequest):
         """Test we can patch one invalid resource definitions with 'id' query param."""
         role_name = "role_A"
         role = Role.objects.create(name=role_name, tenant=self.tenant)
-        perm = Permission.objects.create(permission="test_app:operation:*", tenant=self.tenant)
+        perm = get_or_create_test_permission("test_app:operation:*")
         access = Access.objects.create(permission=perm, role=role, tenant=self.tenant)
         attribute_filter_data = [
             {"key": "key1_id", "operation": "equal", "value": ["value1", "value2"]},
@@ -4350,7 +4336,7 @@ class InternalViewsetResourceDefinitionTests(IdentityRequest):
         """Test we can patch one invalid hbi resource definitions."""
         role_name = "role_A"
         role = Role.objects.create(name=role_name, tenant=self.tenant)
-        perm = Permission.objects.create(permission="test_app:operation:*", tenant=self.tenant)
+        perm = get_or_create_test_permission("test_app:operation:*")
         access = Access.objects.create(permission=perm, role=role, tenant=self.tenant)
         attribute_filter_data = [
             {"key": "group.id", "operation": "equal", "value": ["value1", "value2"]},
@@ -5864,10 +5850,7 @@ class InternalInventoryViewsetTests(BaseInternalViewsetTests):
         Access.objects.create(
             tenant=self.public_tenant,
             role=self.role,
-            permission=Permission.objects.create(
-                tenant=self.public_tenant,
-                permission="app:resource:verb",
-            ),
+            permission=get_or_create_test_permission("app:resource:verb"),
         )
 
         BindingMapping.objects.all().delete()
@@ -5928,10 +5911,7 @@ class InternalInventoryViewsetTests(BaseInternalViewsetTests):
         Access.objects.create(
             tenant=self.tenant,
             role=custom_role,
-            permission=Permission.objects.create(
-                tenant=self.public_tenant,
-                permission="app:resource:verb",
-            ),
+            permission=get_or_create_test_permission("app:resource:verb"),
         )
 
         BindingMapping.objects.all().delete()
@@ -6404,7 +6384,7 @@ class VerifyMigrationEndpointTests(BaseInternalViewsetTests):
         place their owner tuple (rbac/role:<uuid>#owner@rbac/tenant:<id>) was generated, so a
         missing owner tuple could leave the migration report marked as passed.
         """
-        perm = Permission.objects.create(permission="app:res:*", tenant=self.tenant)
+        perm = get_or_create_test_permission("app:res:*")
         v2_role = CustomRoleV2.objects.create(name="owner-checked-role", tenant=self.tenant)
         v2_role.permissions.add(perm)
 

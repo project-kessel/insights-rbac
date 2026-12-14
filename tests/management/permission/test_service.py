@@ -18,12 +18,14 @@
 
 from unittest.mock import patch
 
-from api.models import Tenant
 from django.test import override_settings
 from management.permission.exceptions import InvalidPermissionDataError
 from management.permission.model import Permission
 from management.permission.service import PermissionService
 from tests.identity_request import IdentityRequest
+from tests.v2_util import get_or_create_test_permission
+
+from api.models import Tenant
 
 
 @override_settings(ATOMIC_RETRY_DISABLED=True)
@@ -35,14 +37,8 @@ class PermissionServiceTests(IdentityRequest):
         super().setUp()
         self.service = PermissionService()
 
-        self.permission1 = Permission.objects.create(
-            permission="inventory:hosts:read",
-            tenant=self.tenant,
-        )
-        self.permission2 = Permission.objects.create(
-            permission="inventory:hosts:write",
-            tenant=self.tenant,
-        )
+        self.permission1 = get_or_create_test_permission("inventory:hosts:read")
+        self.permission2 = get_or_create_test_permission("inventory:hosts:write")
 
     def test_resolve_single_permission(self):
         """Test resolving a single permission."""
@@ -132,7 +128,7 @@ class PermissionServiceTests(IdentityRequest):
     def test_get_visible_permissions_returns_all_tenants(self):
         """Test that get_visible_permissions includes permissions from all tenants."""
         other_tenant = Tenant.objects.create(tenant_name="other_org", org_id="99999", ready=True)
-        other_perm = Permission.objects.create(permission="other:resource:read", tenant=other_tenant)
+        other_perm = get_or_create_test_permission("other:resource:read")
 
         result = list(self.service.get_visible_permissions())
 
@@ -145,7 +141,7 @@ class PermissionServiceTests(IdentityRequest):
 
     def test_get_visible_permissions_excludes_v2_role_scoped_apps(self):
         """Test that get_visible_permissions excludes applications scoped for v2 role management."""
-        excluded_perm = Permission.objects.create(permission="excluded_app:res:read", tenant=self.tenant)
+        excluded_perm = get_or_create_test_permission("excluded_app:res:read")
 
         with patch(
             "management.permission.service.v2_role_excluded_applications",
@@ -161,8 +157,8 @@ class PermissionServiceTests(IdentityRequest):
 
     def test_get_visible_permissions_ordered_by_c_locale(self):
         """Test that permissions are ordered deterministically by C-locale collation."""
-        Permission.objects.create(permission="zzz:last:read", tenant=self.tenant)
-        Permission.objects.create(permission="aaa:first:read", tenant=self.tenant)
+        get_or_create_test_permission("zzz:last:read")
+        get_or_create_test_permission("aaa:first:read")
 
         result = list(self.service.get_visible_permissions())
         perm_strings = [p.permission for p in result]

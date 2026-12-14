@@ -19,9 +19,7 @@
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.test import TestCase
-from rest_framework import serializers
-
-from api.models import Tenant
+from management.inventory_replicator.types import ObjectReference, ObjectType, RelationTuple, SubjectReference
 from management.models import (
     CustomRoleV2,
     Group,
@@ -32,12 +30,14 @@ from management.models import (
     SeededRoleV2,
 )
 from management.principal.model import Principal
-from management.inventory_replicator.types import ObjectReference, ObjectType, RelationTuple, SubjectReference
 from management.role.relations import role_owner_relationship
 from management.role_binding.model import RoleBindingPrincipal
 from migration_tool.models import role_permission_tuple
+from rest_framework import serializers
 from tests.identity_request import IdentityRequest
-from tests.v2_util import seed_v2_role_from_v1
+from tests.v2_util import get_or_create_test_permission, seed_v2_role_from_v1
+
+from api.models import Tenant
 
 
 class RoleV2ModelTests(IdentityRequest):
@@ -47,8 +47,8 @@ class RoleV2ModelTests(IdentityRequest):
         """Set up the RoleV2 model tests."""
         super().setUp()
 
-        self.permission1 = Permission.objects.create(permission="app:resource:read", tenant=self.tenant)
-        self.permission2 = Permission.objects.create(permission="app:resource:write", tenant=self.tenant)
+        self.permission1 = get_or_create_test_permission("app:resource:read")
+        self.permission2 = get_or_create_test_permission("app:resource:write")
 
     def tearDown(self):
         """Tear down RoleV2 model tests."""
@@ -526,9 +526,9 @@ class RoleV2ReplicationTupleTests(IdentityRequest):
     def setUp(self):
         """Set up test data."""
         super().setUp()
-        self.perm_read = Permission.objects.create(permission="app:resource:read", tenant=self.tenant)
-        self.perm_write = Permission.objects.create(permission="app:resource:write", tenant=self.tenant)
-        self.perm_delete = Permission.objects.create(permission="app:resource:delete", tenant=self.tenant)
+        self.perm_read = get_or_create_test_permission("app:resource:read")
+        self.perm_write = get_or_create_test_permission("app:resource:write")
+        self.perm_delete = get_or_create_test_permission("app:resource:delete")
 
         self.custom_role = CustomRoleV2.objects.create(name="test_role", tenant=self.tenant)
         self.seeded_role = SeededRoleV2.objects.create(

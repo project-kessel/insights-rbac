@@ -27,7 +27,7 @@ from management.tasks import run_kessel_parity_checks_in_worker
 from management.tenant_mapping.model import TenantMapping
 from management.workspace.model import Workspace
 from tests.identity_request import IdentityRequest
-from tests.v2_util import bootstrap_tenant_for_v2_test
+from tests.v2_util import bootstrap_tenant_for_v2_test, get_or_create_test_permission
 
 BOOTSTRAP_CHECKER_PATH = (
     "management.inventory_checker.inventory_api_check.BootstrappedTenantInventoryChecker.check_bootstrapped_tenant"
@@ -348,11 +348,11 @@ class ParityCheckTasksTest(IdentityRequest):
 
         # Create custom roles with permissions
         role1 = CustomRoleV2.objects.create(name="role1", tenant=self.tenant)
-        perm1 = Permission.objects.create(permission="inventory:hosts:read", tenant=self.tenant)
+        perm1 = get_or_create_test_permission("inventory:hosts:read")
         role1.permissions.add(perm1)
 
         role2 = CustomRoleV2.objects.create(name="role2", tenant=self.tenant)
-        perm2 = Permission.objects.create(permission="inventory:hosts:write", tenant=self.tenant)
+        perm2 = get_or_create_test_permission("inventory:hosts:write")
         role2.permissions.add(perm2)
 
         # Mock both checkers to return True
@@ -398,7 +398,7 @@ class ParityCheckTasksTest(IdentityRequest):
 
         # Create a custom role
         role1 = CustomRoleV2.objects.create(name="role1", tenant=self.tenant)
-        perm1 = Permission.objects.create(permission="inventory:hosts:read", tenant=self.tenant)
+        perm1 = get_or_create_test_permission("inventory:hosts:read")
         role1.permissions.add(perm1)
 
         # Mock workspace check to pass, custom role check to fail
@@ -432,7 +432,7 @@ class ParityCheckTasksTest(IdentityRequest):
 
         # Create a custom role
         role1 = CustomRoleV2.objects.create(name="role1", tenant=self.tenant)
-        perm1 = Permission.objects.create(permission="inventory:hosts:read", tenant=self.tenant)
+        perm1 = get_or_create_test_permission("inventory:hosts:read")
         role1.permissions.add(perm1)
 
         # Mock workspace check to fail, custom role check to pass
@@ -869,7 +869,7 @@ class ParityCheckTasksTest(IdentityRequest):
         self.tenant.save()
 
         role1 = CustomRoleV2.objects.create(name="role1", tenant=self.tenant)
-        perm1 = Permission.objects.create(permission="inventory:hosts:read", tenant=self.tenant)
+        perm1 = get_or_create_test_permission("inventory:hosts:read")
         role1.permissions.add(perm1)
 
         group1 = Group.objects.create(name="group1", tenant=self.tenant)
@@ -1001,7 +1001,7 @@ class ParityCheckTasksTest(IdentityRequest):
         self.tenant.save()
 
         role1 = CustomRoleV2.objects.create(name="role1", tenant=self.tenant)
-        perm1 = Permission.objects.create(permission="inventory:hosts:read", tenant=self.tenant)
+        perm1 = get_or_create_test_permission("inventory:hosts:read")
         role1.permissions.add(perm1)
 
         group1 = Group.objects.create(name="group1", tenant=self.tenant)
@@ -1038,7 +1038,7 @@ class ParityCheckTasksTest(IdentityRequest):
         self.tenant.save()
 
         role1 = CustomRoleV2.objects.create(name="role1", tenant=self.tenant)
-        perm1 = Permission.objects.create(permission="inventory:hosts:read", tenant=self.tenant)
+        perm1 = get_or_create_test_permission("inventory:hosts:read")
         role1.permissions.add(perm1)
 
         group1 = Group.objects.create(name="group1", tenant=self.tenant)
@@ -1169,7 +1169,7 @@ class ParityCheckTasksTest(IdentityRequest):
         self.tenant.save()
 
         role1 = CustomRoleV2.objects.create(name="my-failing-role", tenant=self.tenant)
-        perm1 = Permission.objects.create(permission="inventory:hosts:read", tenant=self.tenant)
+        perm1 = get_or_create_test_permission("inventory:hosts:read")
         role1.permissions.add(perm1)
 
         mock_check_workspace.return_value = (True, [])
