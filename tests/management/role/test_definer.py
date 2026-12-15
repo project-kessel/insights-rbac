@@ -72,7 +72,7 @@ from tests.identity_request import IdentityRequest
 from tests.logging_util import enable_logging
 from tests.management.notifications.utils import collected_rh_events
 from tests.management.role.test_dual_write import RbacFixture
-from tests.v2_util import get_or_create_test_permission
+from tests.v2_util import get_or_create_test_permission, override_scopes
 
 from api.models import Tenant
 
@@ -988,7 +988,7 @@ class RoleDefinerTests(IdentityRequest):
 
         seed_group()
 
-        with self.settings(ROOT_SCOPE_PERMISSIONS="", TENANT_SCOPE_PERMISSIONS=""):
+        with override_scopes.all_default():
             self._seed_roles_and_permissions()
 
         policy_cache = GlobalPolicyIdService()
@@ -1040,10 +1040,7 @@ class RoleDefinerTests(IdentityRequest):
         #
         # inventory_role's permissions become tenant-scoped, but the admin-default assignment always stays in root
         # scope.
-        with self.settings(
-            ROOT_SCOPE_PERMISSIONS="approval:actions:create",
-            TENANT_SCOPE_PERMISSIONS="rbac:*:*,inventory:*:*",
-        ):
+        with override_scopes(root="approval:actions:create", tenant="rbac:*:*,inventory:*:*"):
             seed_roles(force_update_relationships=True)
 
         # Assert that relations for non-default-scope roles were removed.
@@ -1097,10 +1094,7 @@ class RoleDefinerTests(IdentityRequest):
 
         # Check that we can also move roles between non-default scopes.
         # This puts both approval_role and inventory_role permissions in tenant scope.
-        with self.settings(
-            ROOT_SCOPE_PERMISSIONS="",
-            TENANT_SCOPE_PERMISSIONS="approval:actions:create,rbac:*:*",
-        ):
+        with override_scopes(root="", tenant="approval:actions:create,rbac:*:*"):
             seed_roles(force_update_relationships=True)
 
         # Assert that relations for non-default-scope roles were removed.
@@ -1392,7 +1386,7 @@ class V2RoleSeedingTests(IdentityRequest):
         seed_group()
 
         # First seeding with role in DEFAULT scope (no ROOT_SCOPE_PERMISSIONS or TENANT_SCOPE_PERMISSIONS)
-        with self.settings(ROOT_SCOPE_PERMISSIONS="", TENANT_SCOPE_PERMISSIONS=""):
+        with override_scopes.all_default():
             seed_roles()
 
         policy_service = GlobalPolicyIdService.shared()
@@ -1411,9 +1405,9 @@ class V2RoleSeedingTests(IdentityRequest):
             "v2_role should have DEFAULT platform role as parent initially",
         )
 
-        # Now change scope by adding a permission to ROOT_SCOPE_PERMISSIONS
-        # "notifications:*:*" will match any notifications permission
-        with self.settings(ROOT_SCOPE_PERMISSIONS="notifications:*:*", TENANT_SCOPE_PERMISSIONS=""):
+        # Now change scope by adding a permission to the root scope.
+        # "notifications:*:*" will match any notifications permission.
+        with override_scopes(root="notifications:*:*"):
             seed_roles()
 
         # Refresh from database
@@ -1436,7 +1430,7 @@ class V2RoleSeedingTests(IdentityRequest):
         seed_group()
 
         # First seeding with role in DEFAULT scope
-        with self.settings(ROOT_SCOPE_PERMISSIONS="", TENANT_SCOPE_PERMISSIONS=""):
+        with override_scopes.all_default():
             seed_roles()
 
         policy_service = GlobalPolicyIdService.shared()
@@ -1452,7 +1446,7 @@ class V2RoleSeedingTests(IdentityRequest):
         self.assertCountEqual(list(v2_role.parents.all()), [default_platform_role])
 
         # notifications:notifications:read becomes TENANT-scoped; integrations:endpoints:read stays DEFAULT.
-        with self.settings(ROOT_SCOPE_PERMISSIONS="", TENANT_SCOPE_PERMISSIONS="notifications:*:*"):
+        with override_scopes(tenant="notifications:*:*"):
             seed_roles()
 
         v2_role.refresh_from_db()
@@ -1546,13 +1540,12 @@ class V2RoleSeedingTests(IdentityRequest):
 
 @override_settings(
     REPLICATION_TO_RELATION_ENABLED=True,
-    ROOT_SCOPE_PERMISSIONS="advisor:*:*",
-    TENANT_SCOPE_PERMISSIONS="subscriptions:*:*",
     SYSTEM_DEFAULT_TENANT_ROLE_UUID="3c9e6f1a-8b2d-4e5c-9a7f-1d3b5c8e2a4f",
     SYSTEM_DEFAULT_ROOT_WORKSPACE_ROLE_UUID="5e8a2c4f-9d1b-4c7e-8f3a-6d2b9c1e5a7f",
     SYSTEM_ADMIN_TENANT_ROLE_UUID="a7f3c8b2-1d4e-4f9a-8c6d-2b5e7a9f1c3d",
     SYSTEM_ADMIN_ROOT_WORKSPACE_ROLE_UUID="9b4c7e1f-3a5d-4f8c-9e2a-7c1d5b8f3a6e",
 )
+@override_scopes(root="advisor:*:*", tenant="subscriptions:*:*")
 @patch("management.inventory_replicator.outbox_replicator.OutboxReplicator.replicate")
 class SeedMixedScopeTest(IdentityRequest):
     """Test that seeding a mixed-scope system role attaches to multiple platform parents."""

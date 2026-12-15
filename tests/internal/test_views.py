@@ -90,7 +90,12 @@ from rest_framework.test import APIClient
 from tests.identity_request import IdentityRequest, TransactionalIdentityRequest
 from tests.management.role.test_dual_write import RbacFixture
 from tests.rbac.test_middleware import EnvironmentVarGuard
-from tests.v2_util import bootstrap_tenant_for_v2_test, get_or_create_test_permission, seed_v2_role_from_v1
+from tests.v2_util import (
+    bootstrap_tenant_for_v2_test,
+    get_or_create_test_permission,
+    override_scopes,
+    seed_v2_role_from_v1,
+)
 
 from api.cross_access.model import CrossAccountRequest
 from api.models import Tenant, User
@@ -3474,8 +3479,8 @@ class FixMissingBindingBaseTuplesTests(BaseInternalViewsetTests):
 
     @override_settings(
         REPLICATION_TO_RELATION_ENABLED=True,
-        ROOT_SCOPE_PERMISSIONS="test:resource:read",
     )
+    @override_scopes(root="test:resource:read")
     @patch("management.tasks.fix_missing_binding_base_tuples_in_worker.delay")
     @patch("management.inventory_replicator.outbox_replicator.OutboxReplicator.replicate")
     def test_fix_missing_base_tuples(self, mock_replicate, mock_worker):

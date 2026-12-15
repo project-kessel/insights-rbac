@@ -36,6 +36,7 @@ from migration_tool.in_memory_tuples import (
     subject,
 )
 from tests.management.role.test_dual_write import DualWriteTestCase
+from tests.v2_util import override_scopes
 
 from api.models import Tenant
 
@@ -78,10 +79,7 @@ class SystemRoleBindingScopeUpdateTests(DualWriteTestCase):
         return test_role
 
     def test_scope_state(self):
-        with self.settings(
-            ROOT_SCOPE_PERMISSIONS="",
-            TENANT_SCOPE_PERMISSIONS="",
-        ):
+        with override_scopes.all_default():
             seed_roles()
 
         test_role = self._load_test_role()
@@ -90,10 +88,7 @@ class SystemRoleBindingScopeUpdateTests(DualWriteTestCase):
         self.assertCountEqual(test_role.scope_state.computed_scopes, [Scope.DEFAULT])
         self.assertEqual(test_role.scope_state.migrated, True)
 
-        with self.settings(
-            ROOT_SCOPE_PERMISSIONS="",
-            TENANT_SCOPE_PERMISSIONS="inventory:*:*",
-        ):
+        with override_scopes(tenant="inventory:*:*"):
             seed_roles()
 
         test_role.refresh_from_db()
@@ -113,10 +108,7 @@ class SystemRoleBindingScopeUpdateTests(DualWriteTestCase):
 
         # Seed roles with DEFAULT scope for inventory permissions
         # (permissions not in ROOT or TENANT automatically fall to DEFAULT)
-        with self.settings(
-            ROOT_SCOPE_PERMISSIONS="",
-            TENANT_SCOPE_PERMISSIONS="",
-        ):
+        with override_scopes.all_default():
             seed_group()
             seed_roles()
 
@@ -172,10 +164,7 @@ class SystemRoleBindingScopeUpdateTests(DualWriteTestCase):
         )
 
         # Change scope to TENANT by moving inventory permissions to TENANT_SCOPE_PERMISSIONS
-        with self.settings(
-            ROOT_SCOPE_PERMISSIONS="",
-            TENANT_SCOPE_PERMISSIONS="inventory:*:*",
-        ):
+        with override_scopes(tenant="inventory:*:*"):
             seed_roles(force_update_relationships=True)
 
         # Verify binding REMOVED from default workspace

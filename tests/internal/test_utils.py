@@ -61,7 +61,12 @@ from migration_tool.utils import create_relationship
 from tests.identity_request import IdentityRequest
 from tests.management.role.test_dual_write import DualWriteTestCase
 from tests.util import assert_v1_v2_tuples_fully_consistent
-from tests.v2_util import bootstrap_tenant_for_v2_test, get_or_create_test_permission, seed_v2_role_from_v1
+from tests.v2_util import (
+    bootstrap_tenant_for_v2_test,
+    get_or_create_test_permission,
+    override_scopes,
+    seed_v2_role_from_v1,
+)
 
 from api.cross_access.inventory_api_dual_write_cross_access_handler import InventoryApiDualWriteCrossAccessHandler
 from api.cross_access.model import CrossAccountRequest
@@ -85,7 +90,7 @@ class ReplicateMissingBindingTuplesTest(TestCase):
         self.root_ws = bootstrap_result.root_workspace
         self.default_ws = bootstrap_result.default_workspace
 
-    @override_settings(ROOT_SCOPE_PERMISSIONS="test:resource:read")
+    @override_scopes(root="test:resource:read")
     @patch("management.inventory_replicator.outbox_replicator.OutboxReplicator.replicate")
     def test_replicate_missing_binding_tuples_for_specific_bindings(self, mock_replicate):
         """Test that function replicates all tuples for specific binding IDs."""
@@ -774,7 +779,7 @@ class RemoveOrphanBindingMappingsTest(DualWriteTestCase):
     def _do_remove_empty(self):
         remove_unassigned_system_binding_mappings(InMemoryRelationReplicator(self.tuples))
 
-    @override_settings(ROOT_SCOPE_PERMISSIONS="", TENANT_SCOPE_PERMISSIONS="")
+    @override_scopes.all_default()
     def test_remove_simple(self):
         system_role, system_binding = self._create_empty_binding_mapping()
 
@@ -903,7 +908,7 @@ class ExpireOrphanCrossAccountRequests(DualWriteTestCase):
     def _do_expire(self):
         expire_orphaned_cross_account_requests(replicator=InMemoryRelationReplicator(self.tuples))
 
-    @override_settings(ROOT_SCOPE_PERMISSIONS="", TENANT_SCOPE_PERMISSIONS="")
+    @override_scopes.all_default()
     def test_expire_orphans(self):
         self.given_roles_assigned_to_group(self.group, [self.role])
 

@@ -71,7 +71,7 @@ from tests.identity_request import IdentityRequest
 from tests.management.role.test_dual_write import RbacFixture
 from tests.management.role.test_view import find_in_list, relation_api_tuple
 from tests.util import assert_v1_v2_tuples_fully_consistent
-from tests.v2_util import get_or_create_test_permission, seed_v2_role_from_v1
+from tests.v2_util import get_or_create_test_permission, override_scopes, seed_v2_role_from_v1
 
 from api.cross_access.model import CrossAccountRequest
 from api.cross_access.util import check_cross_request_expiry
@@ -198,7 +198,7 @@ def find_relation_in_list(relation_list, relation_tuple):
     )
 
 
-@override_settings(ROOT_SCOPE_PERMISSIONS="root:*:*", TENANT_SCOPE_PERMISSIONS="tenant:*:*")
+@override_scopes(root="root:*:*", tenant="tenant:*:*")
 class GroupViewsetTests(IdentityRequest):
     """Test the group viewset."""
 

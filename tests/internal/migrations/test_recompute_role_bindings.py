@@ -13,16 +13,15 @@ from management.tenant_mapping.model import DefaultAccessType, TenantMapping
 from migration_tool.in_memory_tuples import InMemoryRelationReplicator, all_of, relation, resource, subject
 from tests.management.role.test_dual_write import DualWriteTestCase
 from tests.util import assert_v1_v2_tuples_fully_consistent
-from tests.v2_util import bootstrap_tenant_for_v2_test
+from tests.v2_util import bootstrap_tenant_for_v2_test, override_scopes
 
 
 @override_settings(
     ATOMIC_RETRY_DISABLED=True,
-    TENANT_SCOPE_PERMISSIONS="",
-    ROOT_SCOPE_PERMISSIONS="",
     V2_BOOTSTRAP_TENANT=True,
     REPLICATION_TO_RELATION_ENABLED=True,
 )
+@override_scopes.all_default()
 class RecomputeRoleBindingsTest(DualWriteTestCase):
     def _do_recompute(self):
         recompute_tenant_role_bindings(tenant=self.tenant, replicator=InMemoryRelationReplicator(self.tuples))

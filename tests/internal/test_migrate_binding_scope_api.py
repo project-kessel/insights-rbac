@@ -62,7 +62,12 @@ from tests.util import (
     assert_v1_v2_tuples_fully_consistent,
     assert_v2_tuples_consistent,
 )
-from tests.v2_util import bootstrap_tenant_for_v2_test, get_or_create_test_permission, seed_v2_role_from_v1
+from tests.v2_util import (
+    bootstrap_tenant_for_v2_test,
+    get_or_create_test_permission,
+    override_scopes,
+    seed_v2_role_from_v1,
+)
 
 from api.cross_access.model import CrossAccountRequest
 from api.models import Tenant
@@ -165,7 +170,8 @@ class BindingScopeMigrationReplicatorTest(TestCase):
 
         super().tearDown()
 
-    @override_settings(ROOT_SCOPE_PERMISSIONS="", TENANT_SCOPE_PERMISSIONS="", REPLICATION_TO_RELATION_ENABLED=True)
+    @override_settings(REPLICATION_TO_RELATION_ENABLED=True)
+    @override_scopes.all_default()
     @patch.object(OutboxReplicator, "replicate")
     def test_migration_sends_tuples_to_provided_replicator(self, mock_outbox_replicate):
         """
@@ -213,6 +219,7 @@ class BindingScopeMigrationReplicatorTest(TestCase):
 
 
 @override_settings(REPLICATION_TO_RELATION_ENABLED=True, ATOMIC_RETRY_DISABLED=True)
+@override_scopes(root="rbac:*:*", tenant="")
 class BindingScopeMigrationTupleVerificationTest(TestCase):
     """Tests that verify actual tuple changes during migration (integration tests without mocking handlers)."""
 
@@ -242,7 +249,6 @@ class BindingScopeMigrationTupleVerificationTest(TestCase):
     def _assert_v1_v2_fully_consistent(self):
         assert_v1_v2_tuples_fully_consistent(test=self, tuples=self.tuples)
 
-    @override_settings(ROOT_SCOPE_PERMISSIONS="rbac:*:*", TENANT_SCOPE_PERMISSIONS="")
     def test_role_with_root_scope_permissions_migrates_to_root_workspace(self):
         """Test that custom role with root-scope permissions creates binding at root workspace."""
         # Create custom role with root-scope permission (rbac:group:read matches rbac:*:*)
@@ -290,7 +296,6 @@ class BindingScopeMigrationTupleVerificationTest(TestCase):
 
         self._assert_v1_v2_fully_consistent()
 
-    @override_settings(ROOT_SCOPE_PERMISSIONS="", TENANT_SCOPE_PERMISSIONS="")
     def test_role_with_multiple_bindings_consolidates_correctly(self):
         """Test that when a role has multiple bindings, migration consolidates them correctly."""
         # Create role with default-scope permission
@@ -361,7 +366,6 @@ class BindingScopeMigrationTupleVerificationTest(TestCase):
 
         self._assert_v1_v2_fully_consistent()
 
-    @override_settings(ROOT_SCOPE_PERMISSIONS="", TENANT_SCOPE_PERMISSIONS="")
     def test_role_without_policy_is_migrated(self):
         """Test that custom role without any policy (not assigned to any group) is still migrated."""
         # Create custom role with access but NO policy (not assigned to any group)
@@ -400,7 +404,6 @@ class BindingScopeMigrationTupleVerificationTest(TestCase):
 
         self._assert_v1_v2_fully_consistent()
 
-    @override_settings(ROOT_SCOPE_PERMISSIONS="", TENANT_SCOPE_PERMISSIONS="")
     def test_role_migration_is_idempotent(self):
         """Test that running migration multiple times on the same role is safe."""
         # Create role
@@ -498,6 +501,8 @@ class BindingScopeMigrationTupleVerificationTest(TestCase):
         assert_v2_tuples_consistent(test=self, tuples=self.tuples)
 
 
+@override_settings(REPLICATION_TO_RELATION_ENABLED=True)
+@override_scopes(root="rbac:*:*", tenant="")
 class SystemRoleBindingMigrationTest(TestCase):
     """Tests for system role binding migration via group operations."""
 
@@ -528,11 +533,6 @@ class SystemRoleBindingMigrationTest(TestCase):
 
         super().tearDown()
 
-    @override_settings(
-        ROOT_SCOPE_PERMISSIONS="rbac:*:*",
-        TENANT_SCOPE_PERMISSIONS="",
-        REPLICATION_TO_RELATION_ENABLED=True,
-    )
     def test_system_role_migration_via_group_handler(self):
         """Test that system role bindings are migrated using group handler."""
         # Create system role with ROOT scope
@@ -578,11 +578,6 @@ class SystemRoleBindingMigrationTest(TestCase):
 
         assert_v1_v2_tuples_fully_consistent(test=self, tuples=self.tuples)
 
-    @override_settings(
-        ROOT_SCOPE_PERMISSIONS="rbac:*:*",
-        TENANT_SCOPE_PERMISSIONS="",
-        REPLICATION_TO_RELATION_ENABLED=True,
-    )
     @patch("management.inventory_replicator.outbox_replicator.OutboxReplicator.replicate")
     def test_system_role_with_multiple_groups_consolidates_bindings(self, mock_replicate):
         """
@@ -743,7 +738,7 @@ class SystemRoleBindingMigrationTest(TestCase):
 
         assert_v1_v2_tuples_fully_consistent(test=self, tuples=self.tuples)
 
-    @override_settings(ROOT_SCOPE_PERMISSIONS="", TENANT_SCOPE_PERMISSIONS="", REPLICATION_TO_RELATION_ENABLED=True)
+    @override_scopes.all_default()
     def test_migration_creates_bindings_for_roles_with_no_bindings(self):
         """
         Test that migration creates bindings for custom roles that have zero bindings.
@@ -824,11 +819,7 @@ class SystemRoleBindingMigrationTest(TestCase):
         # Should have at least the group subject tuple
         self.assertGreater(len(all_tuples), 0, "Should have tuples for the new binding")
 
-    @override_settings(
-        ROOT_SCOPE_PERMISSIONS="",
-        TENANT_SCOPE_PERMISSIONS="",
-        REPLICATION_TO_RELATION_ENABLED=True,
-    )
+    @override_scopes.all_default()
     def test_v2_tenant_not_migrated(self):
         fixture = RbacFixture()
 
@@ -861,7 +852,7 @@ class SystemRoleBindingMigrationTest(TestCase):
 
         ensure_v2_write_activated(self.tenant)
 
-        with self.settings(ROOT_SCOPE_PERMISSIONS="rbac:*:*"):
+        with override_scopes(root="rbac:*:*"):
             migrate_all_role_bindings(replicator)
 
         # The migration should not have affected the binding, since the tenant is now a V2 tenant.
@@ -924,13 +915,13 @@ class CrossAccountRequestMigrationTest(DualWriteTestCase):
             )
 
         # Simulate the CAR being created while scope was not respected.
-        with self.settings(ROOT_SCOPE_PERMISSIONS="", TENANT_SCOPE_PERMISSIONS=""):
+        with override_scopes.all_default():
             self.given_car(self.user_id, [system_role])
 
         expect_default_count(1)
         expect_root_count(0)
 
-        with self.settings(ROOT_SCOPE_PERMISSIONS="root:*:*", TENANT_SCOPE_PERMISSIONS=""):
+        with override_scopes(root="root:*:*"):
             self._do_migrate()
 
         expect_default_count(0)
@@ -969,14 +960,14 @@ class CrossAccountRequestMigrationTest(DualWriteTestCase):
                 for_groups=[str(group.uuid)],
             )
 
-        with self.settings(ROOT_SCOPE_PERMISSIONS="", TENANT_SCOPE_PERMISSIONS=""):
+        with override_scopes.all_default():
             self.given_car(self.user_id, [system_role])
             self.given_roles_assigned_to_group(group, [system_role])
 
         expect_default_count(1)
         expect_root_count(0)
 
-        with self.settings(ROOT_SCOPE_PERMISSIONS="root:*:*", TENANT_SCOPE_PERMISSIONS=""):
+        with override_scopes(root="root:*:*"):
             self._do_migrate()
 
         expect_default_count(0)
@@ -984,7 +975,7 @@ class CrossAccountRequestMigrationTest(DualWriteTestCase):
 
         self._assert_v1_v2_locally_consistent()
 
-    @override_settings(ROOT_SCOPE_PERMISSIONS="", TENANT_SCOPE_PERMISSIONS="")
+    @override_scopes.all_default()
     def test_migrate_expired_car(self):
         """Test that the migration does not revive expired cross-cacount requests."""
         system_role = self.given_v1_system_role(name="system role", permissions=["root:resource:verb"])
@@ -1018,7 +1009,7 @@ class SourceRestrictionTest(DualWriteTestCase):
     def _do_migrate(self, sources: set[str]):
         migrate_all_role_bindings(replicator=InMemoryRelationReplicator(self.tuples), sources=sources)
 
-    @override_settings(ROOT_SCOPE_PERMISSIONS="", TENANT_SCOPE_PERMISSIONS="")
+    @override_scopes.all_default()
     def test_by_source(self):
         direct_system_role = self.given_v1_system_role("system role", ["rbac:*:*"])
         car_system_role = self.given_v1_system_role("another system role", ["rbac:*:*"])
@@ -1056,7 +1047,7 @@ class SourceRestrictionTest(DualWriteTestCase):
 
         # Test that a source is migrated only when it is provided. We just cursorily check the relations here. The
         # details are tested more thoroughly elsewhere.
-        with self.settings(ROOT_SCOPE_PERMISSIONS="rbac:*:*"):
+        with override_scopes(root="rbac:*:*"):
             expect_bindings(
                 system_group_workspace=self.default_workspace(),
                 system_car_workspace=self.default_workspace(),
@@ -1122,12 +1113,8 @@ class ComprehensiveBootstrapMigrationTest(DualWriteTestCase):
 
         super().tearDown()
 
-    @override_settings(
-        ROOT_SCOPE_PERMISSIONS="rbac:*:*",
-        TENANT_SCOPE_PERMISSIONS="",
-        REPLICATION_TO_RELATION_ENABLED=True,
-        V2_BOOTSTRAP_TENANT=True,
-    )
+    @override_settings(REPLICATION_TO_RELATION_ENABLED=True, V2_BOOTSTRAP_TENANT=True)
+    @override_scopes(root="rbac:*:*")
     @patch("management.inventory_replicator.outbox_replicator.OutboxReplicator.replicate")
     def test_comprehensive_migration_with_bootstrap_and_custom_groups(self, mock_replicate):
         """
@@ -1183,7 +1170,7 @@ class ComprehensiveBootstrapMigrationTest(DualWriteTestCase):
         custom_group_t3, _ = self.fixture.new_group(name="Custom Admins", tenant=self.tenant3)
 
         # Assign the two roles in the incorrect scopes.
-        with self.settings(ROOT_SCOPE_PERMISSIONS="approval:*:*"):
+        with override_scopes(root="approval:*:*"):
             add_roles(custom_group_t3, [platform_default_role.uuid, non_platform_default_role.uuid], self.tenant3)
 
         # Verify non-platform role is at DEFAULT workspace (wrong)
@@ -1299,10 +1286,9 @@ class ComprehensiveBootstrapMigrationTest(DualWriteTestCase):
 
 
 @override_settings(
-    ROOT_SCOPE_PERMISSIONS="advisor:*:*",
-    TENANT_SCOPE_PERMISSIONS="subscriptions:*:*",
     REPLICATION_TO_RELATION_ENABLED=True,
 )
+@override_scopes(root="advisor:*:*", tenant="subscriptions:*:*")
 class MixedScopeBindingMigrationTest(TestCase):
     """Tests that migrate_binding_scope correctly splits mixed TENANT+workspace bindings."""
 

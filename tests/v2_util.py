@@ -1,6 +1,7 @@
-from typing import Callable, Optional
+from typing import Callable, Optional, Self
 
 from django.db import transaction
+from django.test.utils import TestContextDecorator, override_settings
 from management.group.platform import GlobalPolicyIdService
 from management.inventory_replicator.inventory_replicator import (
     InventoryReplicator,
@@ -44,6 +45,34 @@ def seed_v2_role_from_v1(role: Role) -> SeededRoleV2:
     v2_role.permissions.set(Permission.objects.filter(accesses__role=role))
 
     return v2_role
+
+
+class override_scopes(TestContextDecorator):
+    """
+    Helper for overriding permission scope settings.
+
+    Can be used as a class or function decorator or as a context manager.
+    """
+
+    def __init__(self, tenant: str = "", root: str = "", default: str = "", all: str = ""):
+        super().__init__()
+
+        self._settings_manager = override_settings(
+            TENANT_SCOPE_PERMISSIONS=tenant,
+            ROOT_SCOPE_PERMISSIONS=root,
+            DEFAULT_SCOPE_PERMISSIONS=default,
+            ALL_SCOPE_PERMISSIONS=all,
+        )
+
+    @classmethod
+    def all_default(cls) -> Self:
+        return cls()
+
+    def enable(self):
+        self._settings_manager.enable()
+
+    def disable(self):
+        return self._settings_manager.disable()
 
 
 def get_or_create_test_permission(permission: str, tenant: Optional[Tenant] = None) -> Permission:
