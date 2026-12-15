@@ -451,11 +451,20 @@ def resolve_workspace_scope(resource_id: str, tenant: Tenant) -> tuple[Scope, bo
 
 
 """
-A global ImplicitResourceService configured using Django Settings.
-
-See ConfiguredImplicitResourceService.from_settings for details on how this is configured.
+A global ImplicitResourceService that uses database state.
 """
-default_implicit_resource_service = ConfiguredImplicitResourceService.from_settings()
+default_implicit_resource_service: ImplicitResourceService = DatabaseImplicitResourceService()
+
+
+def implicit_resource_service_or_default(service: ImplicitResourceService | None) -> ImplicitResourceService:
+    """Return the provided ImplicitResourceServe if not None, otherwise the default ImplicitResourceService."""
+    if service is None:
+        return default_implicit_resource_service
+
+    if not isinstance(service, ImplicitResourceService):
+        raise TypeError(f"Expected ImplicitResourceService: {service!r}")
+
+    return service
 
 
 class PermissionScopeCache:

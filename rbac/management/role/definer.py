@@ -44,6 +44,7 @@ from management.permission.scope_service import (
     ConfiguredImplicitResourceService,
     ImplicitResourceService,
     Scope,
+    default_implicit_resource_service,
 )
 from management.role.inventory_api_dual_write_handler import (
     InventoryApiDualWriteHandler,
@@ -112,7 +113,7 @@ class _SeedRolesConfig:
 # We do each operation in a SERIALIZABLE transaction so that other SERIALIZABLE transactions can have a consistent view
 # of what system roles exist. Retry on serialization failures since concurrent seeding can conflict.
 @atomic_with_retry(retries=3)
-def _make_role(data, config: _SeedRolesConfig, platform_roles=None, resource_service=None) -> Role:
+def _make_role(data, config: _SeedRolesConfig, platform_roles, resource_service) -> Role:
     """Create the role object in the database."""
     public_tenant = Tenant.objects.get(tenant_name="public")
     name = data.get("name")
@@ -202,7 +203,7 @@ def _make_role(data, config: _SeedRolesConfig, platform_roles=None, resource_ser
     return role
 
 
-def _update_or_create_roles(roles, config: _SeedRolesConfig, platform_roles=None, resource_service=None) -> list[Role]:
+def _update_or_create_roles(roles, config: _SeedRolesConfig, platform_roles, resource_service) -> list[Role]:
     """Update or create roles from list.
 
     This function uses all-or-nothing semantics: if any role fails to seed after retries,
@@ -340,7 +341,6 @@ def seed_roles(force_create_relationships=False, force_update_relationships=Fals
     current_roles: list[Role] = list()
 
     platform_roles = _seed_platform_roles()
-    resource_service = ConfiguredImplicitResourceService.from_settings()
     for role_file_name in role_files:
         role_file_path = os.path.join(roles_directory, role_file_name)
         with open(role_file_path) as json_file:
@@ -353,7 +353,7 @@ def seed_roles(force_create_relationships=False, force_update_relationships=Fals
                     force_update_relationships=force_update_relationships,
                 ),
                 platform_roles,
-                resource_service,
+                default_implicit_resource_service,
             )
             current_roles.extend(file_roles)
 

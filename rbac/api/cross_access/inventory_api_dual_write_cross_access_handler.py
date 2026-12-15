@@ -33,10 +33,10 @@ from management.inventory_replicator.inventory_replicator import (
 from management.models import Workspace
 from management.permission.scope_service import (
     CONCRETE_SCOPES,
-    ConfiguredImplicitResourceService,
     ImplicitResourceService,
     Scope,
     TenantScopeResources,
+    implicit_resource_service_or_default,
 )
 from management.principal.model import Principal
 from management.role.model import BindingMapping, Role
@@ -76,10 +76,7 @@ class InventoryApiDualWriteCrossAccessHandler(InventoryApiDualWriteSubjectHandle
         if not self.replication_enabled():
             return
 
-        if resource_service is None:
-            resource_service = ConfiguredImplicitResourceService.from_settings()
-
-        self._resource_service = resource_service
+        self._resource_service = implicit_resource_service_or_default(resource_service)
 
         try:
             self.cross_account_request = cross_account_request

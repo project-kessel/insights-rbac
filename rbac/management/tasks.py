@@ -861,7 +861,6 @@ def run_kessel_parity_checks_in_worker(org_ids=None):
         WorkspaceRelationInventoryChecker,
         generate_seeded_role_hierarchy_tuples,
     )
-    from management.permission.scope_service import ConfiguredImplicitResourceService
     from management.role.v2_model import CustomRoleV2, SeededRoleV2
     from management.tenant_mapping.model import TenantMapping
     from management.workspace.model import Workspace
@@ -896,11 +895,10 @@ def run_kessel_parity_checks_in_worker(org_ids=None):
     seeded_hierarchy_passed = True
 
     seeded_roles = SeededRoleV2.objects.select_related("v1_source").prefetch_related("v1_source__access")
-    implicit_resource_service = ConfiguredImplicitResourceService.from_settings() if seeded_roles.exists() else None
 
     for seeded_role in seeded_roles:
         try:
-            hierarchy_tuples = generate_seeded_role_hierarchy_tuples(seeded_role, implicit_resource_service)
+            hierarchy_tuples = generate_seeded_role_hierarchy_tuples(seeded_role)
             if not hierarchy_tuples:
                 continue
             role_passed = hierarchy_checker.check_seeded_role_hierarchy(hierarchy_tuples, str(seeded_role.uuid))
