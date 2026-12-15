@@ -65,6 +65,12 @@ class ManagementConfig(AppConfig):
         )
 
         try:
+            if ROLE_SEEDING_ENABLED and not PERMISSION_SEEDING_ENABLED:
+                logger.warning(
+                    "Enabling role seeding without permission seeding is not a supported configuration. "
+                    "This is likely to break when new permissions are added and assigned to a role."
+                )
+
             if PERMISSION_SEEDING_ENABLED:
                 permission_seeding()
             if ROLE_SEEDING_ENABLED:
