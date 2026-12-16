@@ -24,7 +24,7 @@ from typing import Iterable, Self
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import QuerySet
+from django.db.models import F, QuerySet
 from management.models import Role, Workspace
 from management.permission.model import Permission, PermissionValue
 from management.permission.scope_model import GlobalScopeState, PermissionScopeState
@@ -196,6 +196,10 @@ class ImplicitResourceService(abc.ABC):
         if the permission is app:*:verb, there are only two possible matches: app:*:verb and app:*:*.
         """
         ...
+
+    def all_scopes_for_permissions(self, permissions: Iterable[str]) -> dict[str, set[Scope]]:
+        """Compute all_scopes_for_permission for many permissions at once."""
+        return {p: self.all_scopes_for_permission(p) for p in set(permissions)}
 
     def binding_scopes_for_role(self, role: Role) -> list[Scope]:
         """Return the scopes at which bindings should be created for this role.
@@ -397,24 +401,47 @@ class ConfiguredImplicitResourceService(ImplicitResourceService):
 class DatabaseImplicitResourceService(VersionedImplicitResourceService):
     """An ImplicitResourceService that uses PermissionScopeState to determine scopes."""
 
-    def _state_for(self, permission: str) -> PermissionScopeState:
-        scope_state = PermissionScopeState.objects.filter(permission__permission=permission).first()
+    def _states_for(self, permissions: set[str]) -> dict[str, PermissionScopeState]:
+        if not all(isinstance(p, str) for p in permissions):
+            raise TypeError(f"Expected permissions to contain only strings, but got: {permissions!r}")
 
-        if scope_state is None:
-            if Permission.objects.filter(permission=permission).exists():
-                raise RuntimeError(f"Scope state does not exist for permission: {permission}")
+        scope_states = list(
+            PermissionScopeState.objects.filter(permission__permission__in=permissions)
+            .distinct()
+            .annotate(permission_value=F("permission__permission"))
+        )
+
+        state_by_permission = {state.permission_value: state for state in scope_states}
+
+        found_state_permissions = set(state_by_permission.keys())
+        missing_state_permissions = permissions - found_state_permissions
+
+        if missing_state_permissions:
+            stateless_permissions = list(Permission.objects.filter(permission__in=missing_state_permissions))
+
+            if stateless_permissions:
+                raise RuntimeError(
+                    f"Scope state does not exist for permissions: {[p.permission for p in stateless_permissions]}"
+                )
             else:
-                raise PermissionsNotFoundError([permission])
+                raise PermissionsNotFoundError(list(missing_state_permissions))
 
-        return scope_state
+        return state_by_permission
 
     def is_explicitly_scoped(self, permission: str) -> bool:
         """See ImplicitResourceService.is_explicitly_scoped."""
-        return self._state_for(permission).is_explicitly_scoped
+        return self._states_for({permission})[permission].is_explicitly_scoped
+
+    def all_scopes_for_permissions(self, permissions: Iterable[str]) -> dict[str, set[Scope]]:
+        """See ImplicitResourceService.all_scopes_for_permissions."""
+        permissions = set(permissions)
+        states = self._states_for(permissions)
+
+        return {p: {Scope(s) for s in states[p].scopes} for p in permissions}
 
     def all_scopes_for_permission(self, permission: str) -> set[Scope]:
         """See ImplicitResourceService.all_scopes_for_permission."""
-        return {Scope(s) for s in self._state_for(permission).scopes}
+        return self.all_scopes_for_permissions({permission})[permission]
 
     def latest_version(self, *, db_lock: bool = False) -> int:
         """See VersionedImplicitResourceService.latest_version."""
@@ -616,8 +643,8 @@ def split_permissions_by_binding_scope(
         return {}
 
     permissions_by_scope: dict[Scope, set[str]] = {}
-    for perm in permissions:
-        for scope in resource_service.all_scopes_for_permission(perm):
+    for perm, scopes in resource_service.all_scopes_for_permissions(permissions).items():
+        for scope in scopes:
             permissions_by_scope.setdefault(scope, set()).add(perm)
 
     if not permissions_by_scope:

@@ -185,8 +185,13 @@ def v1_role_to_v2_bindings(
 
     perm_groupings: _PermissionGroupings = {}
 
+    accesses = list(v1_role.access.all())
+    scopes_by_permission = default_implicit_resource_service.all_scopes_for_permissions(
+        [access.permission.permission for access in accesses]
+    )
+
     # Group V2 permissions by target resource
-    for access in v1_role.access.all():
+    for access in accesses:
         permission: Permission = access.permission
 
         default = True
@@ -247,7 +252,7 @@ def v1_role_to_v2_bindings(
                     collection=set,
                 )
         if default:
-            for scope in default_implicit_resource_service.all_scopes_for_permission(permission.permission):
+            for scope in scopes_by_permission[permission.permission]:
                 for resolved in resource_for_scope(scope):
                     if (
                         is_ocm_role

@@ -25,7 +25,7 @@ from django.db import transaction
 from django.test import TestCase, override_settings
 from management.models import Permission, Role
 from management.permission.model import PermissionValue
-from management.permission.scope_model import GlobalScopeState
+from management.permission.scope_model import GlobalScopeState, PermissionScopeState
 from management.permission.scope_service import (
     ConfiguredImplicitResourceService,
     DatabaseImplicitResourceService,
@@ -35,6 +35,7 @@ from management.permission.scope_service import (
     scopes_for_resource_type,
 )
 from management.role.definer import update_permission_scope_state
+from management.role.v2_exceptions import PermissionsNotFoundError
 
 from api.models import Tenant
 from .test_model import INVALID_PERMISSIONS_V1
@@ -361,6 +362,21 @@ class PermissionScopeTest(TestCase):
         self.assertIn(Scope.TENANT, result)
         self.assertIn("rbac:group:read", result[Scope.TENANT])
         self.assertIn("rbac:role:read", result[Scope.TENANT])
+
+    def test_bulk(self):
+        service = ConfiguredImplicitResourceService(
+            root_scope_permissions=["rbac:group:*"],
+            tenant_scope_permissions=["rbac:*:*"],
+        )
+
+        self.assertEqual(
+            service.all_scopes_for_permissions(["rbac:*:*", "rbac:group:*", "default:*:*"]),
+            {
+                "rbac:*:*": service.all_scopes_for_permission("rbac:*:*"),
+                "rbac:group:*": service.all_scopes_for_permission("rbac:group:*"),
+                "default:*:*": service.all_scopes_for_permission("default:*:*"),
+            },
+        )
 
 
 class SettingsTest(TestCase):
@@ -1136,3 +1152,24 @@ class DatabaseServiceTest(TestCase):
                                 database_service.is_explicitly_scoped(permission),
                                 canonical_service.is_explicitly_scoped(permission),
                             )
+
+                        # Cursorily check bulk lookup.
+                        self.assertEqual(
+                            database_service.all_scopes_for_permissions([self._permissions[0], self._permissions[1]]),
+                            canonical_service.all_scopes_for_permissions([self._permissions[0], self._permissions[1]]),
+                        )
+
+    def test_missing_permission(self):
+        with self.assertRaises(PermissionsNotFoundError) as context:
+            DatabaseImplicitResourceService().all_scopes_for_permissions(["missing:*:*", "missing:foo:bar"])
+
+        self.assertCountEqual(context.exception.missing_permissions, ["missing:*:*", "missing:foo:bar"])
+
+    def test_missing_state(self):
+        get_or_create_test_permission("test:*:*")
+        PermissionScopeState.objects.filter(permission__permission="test:*:*").delete()
+
+        with self.assertRaises(RuntimeError) as context:
+            DatabaseImplicitResourceService().all_scopes_for_permission("test:*:*")
+
+        self.assertIn("test:*:*", str(context.exception))

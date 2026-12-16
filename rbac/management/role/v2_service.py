@@ -132,22 +132,21 @@ class RoleV2Service:
                     + ", ".join(bad_apps)
                 )
 
-        scope_sets: dict[str, set[Scope]] = {}
+        raw_scopes_by_permission = default_implicit_resource_service.all_scopes_for_permissions(
+            [p.permission for p in permissions]
+        ).items()
 
-        for p in permissions:
-            scopes = default_implicit_resource_service.all_scopes_for_permission(p.permission)
+        relevant_scopes_by_permission: dict[str, set[Scope]] = {
+            p: scopes - {Scope.ALL} for p, scopes in raw_scopes_by_permission if scopes != {Scope.ALL}
+        }
 
-            if scopes != {Scope.ALL}:
-                scopes.discard(Scope.ALL)
-                scope_sets[p.permission] = scopes
-
-        if len(scope_sets) > 0:
-            common_scopes = set(Scope).intersection(*scope_sets.values())
+        if len(relevant_scopes_by_permission) > 0:
+            common_scopes = set(Scope).intersection(*relevant_scopes_by_permission.values())
 
             if not common_scopes:
                 details = "; ".join(
-                    f"{perm}: {[SCOPE_DISPLAY_NAME[scope] for scope in scope_sets[perm]]}"
-                    for perm in sorted(scope_sets.keys())
+                    f"{perm}: {[SCOPE_DISPLAY_NAME[scope] for scope in relevant_scopes_by_permission[perm]]}"
+                    for perm in sorted(relevant_scopes_by_permission.keys())
                 )
 
                 raise InvalidRolePermissionsError(
