@@ -26,7 +26,6 @@ from management.inventory_replicator.outbox_replicator import OutboxReplicator
 from management.models import Group, Permission, Workspace
 from management.permission.scope_service import (
     ConfiguredImplicitResourceService,
-    PermissionScopeCache,
     permission_scope_cache,
 )
 from management.role.definer import seed_permissions, seed_roles
@@ -50,7 +49,7 @@ from migration_tool.in_memory_tuples import (
     subject,
 )
 from tests.identity_request import IdentityRequest
-from tests.v2_util import bootstrap_tenant_for_v2_test, get_or_create_test_permission
+from tests.v2_util import bootstrap_tenant_for_v2_test, get_or_create_test_permission, override_scopes
 
 from api.models import Tenant
 
@@ -1118,14 +1117,9 @@ class RoleV2ServiceListResourceTypeTests(IdentityRequest):
         self._root_ws = bootstrap_result.root_workspace
         self._default_ws = bootstrap_result.default_workspace
 
-        scope_service = ConfiguredImplicitResourceService(
-            tenant_scope_permissions=["tenant_app:*:*"],
-            root_scope_permissions=["root_app:*:*"],
-            default_scope_permissions=["explicit_default_app:*:*"],
+        self.enterContext(
+            override_scopes(tenant="tenant_app:*:*", root="root_app:*:*", default="explicit_default_app:*:*")
         )
-        test_cache = PermissionScopeCache(scope_service)
-        self._cache_patcher = patch("management.role.v2_util.permission_scope_cache", test_cache)
-        self._cache_patcher.start()
 
         self.default_perm = get_or_create_test_permission("default_app:resource:read")
         self.root_perm = get_or_create_test_permission("root_app:resource:read")
@@ -1156,7 +1150,6 @@ class RoleV2ServiceListResourceTypeTests(IdentityRequest):
         """Tear down resource_type filter tests."""
         from management.utils import PRINCIPAL_CACHE
 
-        self._cache_patcher.stop()
         RoleV2.objects.all().delete()
         Permission.objects.filter(tenant=self.tenant).delete()
         PRINCIPAL_CACHE.delete_all_principals_for_tenant(self.tenant.org_id)
@@ -1238,13 +1231,7 @@ class RoleV2ServiceListAllScopeTests(IdentityRequest):
         self._root_ws = bootstrapped.root_workspace
         self._default_ws = bootstrapped.default_workspace
 
-        scope_service = ConfiguredImplicitResourceService(
-            tenant_scope_permissions=["tenant_app:*:*"],
-            root_scope_permissions=["root_app:*:*"],
-            all_scope_permissions=["all_app:*:*"],
-        )
-        test_cache = PermissionScopeCache(scope_service)
-        self.enterContext(patch("management.role.v2_util.permission_scope_cache", test_cache))
+        self.enterContext(override_scopes(tenant="tenant_app:*:*", root="root_app:*:*", all="all_app:*:*"))
 
         self.default_perm = get_or_create_test_permission("default_app:resource:read")
         self.root_perm = get_or_create_test_permission("root_app:resource:read")
@@ -1379,14 +1366,7 @@ class RoleV2ServiceListExplicitDefaultScopeTests(IdentityRequest):
             parent=self._default_ws,
         )
 
-        scope_service = ConfiguredImplicitResourceService(
-            tenant_scope_permissions=["tenant_app:*:*"],
-            root_scope_permissions=["root_app:*:*"],
-            default_scope_permissions=["explicit_app:*:*"],
-        )
-        test_cache = PermissionScopeCache(scope_service)
-        self._cache_patcher = patch("management.role.v2_util.permission_scope_cache", test_cache)
-        self._cache_patcher.start()
+        self.enterContext(override_scopes(tenant="tenant_app:*:*", root="root_app:*:*", default="explicit_app:*:*"))
 
         self.ws_granular_perm = get_or_create_test_permission("granular_app:resource:read")
         self.explicit_default_perm = get_or_create_test_permission("explicit_app:resource:read")
@@ -1423,7 +1403,6 @@ class RoleV2ServiceListExplicitDefaultScopeTests(IdentityRequest):
     def tearDown(self):
         from management.utils import PRINCIPAL_CACHE
 
-        self._cache_patcher.stop()
         RoleV2.objects.all().delete()
         Permission.objects.filter(tenant=self.tenant).delete()
         PRINCIPAL_CACHE.delete_all_principals_for_tenant(self.tenant.org_id)

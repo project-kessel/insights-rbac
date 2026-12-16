@@ -18,7 +18,7 @@
 """Model for permission scope state."""
 
 from django.contrib.postgres.fields import ArrayField
-from django.db import models
+from django.db import connection, models
 from django.db.models import Q
 from django.db.models.base import Model
 from django.db.models.constraints import CheckConstraint
@@ -29,28 +29,51 @@ from management.permission.model import Permission
 
 
 class GlobalScopeState(Model):
-    """State for permission scopes shared throughout the application."""
+    """
+    State for permission scopes shared throughout the application.
+
+    Two invariants must be maintained between this and all PermissionScopeStates for all transactions not themselves
+    updating the global state:
+    * No PermissionScopeState version that exceeds latest_version is made visible.
+    * All PermissionScopeState changes associated with a given latest_version are made visible no later than the
+      change to latest_version.
+
+    Together, these rules imply that a transaction that holds a lock on the global state for a given latest_version
+    will see a consistent view of all PermissionScopeStates for that latest_version.
+    """
 
     source = TextField(default="global", unique=True)
     latest_version = IntegerField(default=1)
 
     @classmethod
-    def _get_instance(cls, for_update: bool = False) -> "GlobalScopeState":
-        queryset = cls.objects.filter(source="global")
+    def _get_instance(cls, *, for_update: bool = False, for_share: bool = False) -> "GlobalScopeState":
+        if (for_update or for_share) and (not connection.in_atomic_block):
+            raise RuntimeError("Cannot lock state outside of a transaction.")
 
         if for_update:
-            queryset = queryset.select_for_update()
+            return cls.objects.filter(source="global").select_for_update().get()
+        elif for_share:
+            results = list(
+                GlobalScopeState.objects.raw(
+                    "SELECT * FROM management_globalscopestate WHERE source = %s FOR SHARE", params=["global"]
+                )
+            )
 
-        return queryset.get()
+            if len(results) != 1:
+                raise RuntimeError(f"Found unexpected number of GlobalScopeStates: {results}")
+
+            return results[0]
+        else:
+            return cls.objects.filter(source="global").get()
 
     @classmethod
-    def get_latest_version(cls, for_update: bool = False) -> int:
+    def get_latest_version(cls, *, for_update: bool = False, for_share: bool = False) -> int:
         """
         Get the most recent permission scope version.
 
         This is the current maximum possible value for a permission's scope version.
         """
-        return cls._get_instance(for_update=for_update).latest_version
+        return cls._get_instance(for_update=for_update, for_share=for_share).latest_version
 
     @classmethod
     def set_latest_version(cls, new_version: int):

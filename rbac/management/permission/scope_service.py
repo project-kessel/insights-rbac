@@ -23,10 +23,11 @@ from enum import IntEnum
 from typing import Iterable, Self
 
 from django.conf import settings
+from django.db import transaction
 from django.db.models import QuerySet
 from management.models import Role, Workspace
 from management.permission.model import Permission, PermissionValue
-from management.permission.scope_model import PermissionScopeState
+from management.permission.scope_model import GlobalScopeState, PermissionScopeState
 from management.role.v2_exceptions import PermissionsNotFoundError
 from migration_tool.models import V2boundresource
 
@@ -207,6 +208,29 @@ class ImplicitResourceService(abc.ABC):
         return binding_scopes_for_permissions((a.permission.permission for a in role.access.all()), self)
 
 
+class VersionedImplicitResourceService(ImplicitResourceService, abc.ABC):
+    """Base class for determining the scopes of permissions while providing version information."""
+
+    @abc.abstractmethod
+    def latest_version(self, *, db_lock: bool = False) -> int:
+        """
+        Return the most recent scope version.
+
+        The return value obeys the following rules:
+        * The version must never decrease.
+        * Any calls to other methods of this object that happen after this method returns must use information at
+          least as recent as the version returned.
+        * Any calls to other methods of this object that happen before this method is called must use information no
+          more recent than the version returned.
+
+        Together, these rules imply that, for any two calls that return the same version, any other methods of this
+        object called between them use exactly the data for the version returned.
+
+        If db_lock is true, prevents the version from changing for the remainder of the database transaction (or
+        throws if this is not possible).
+        """
+
+
 class ConfiguredImplicitResourceService(ImplicitResourceService):
     """Classifies permissions based on their scope as provided at construction."""
 
@@ -370,7 +394,7 @@ class ConfiguredImplicitResourceService(ImplicitResourceService):
         }
 
 
-class DatabaseImplicitResourceService(ImplicitResourceService):
+class DatabaseImplicitResourceService(VersionedImplicitResourceService):
     """An ImplicitResourceService that uses PermissionScopeState to determine scopes."""
 
     def _state_for(self, permission: str) -> PermissionScopeState:
@@ -391,6 +415,10 @@ class DatabaseImplicitResourceService(ImplicitResourceService):
     def all_scopes_for_permission(self, permission: str) -> set[Scope]:
         """See ImplicitResourceService.all_scopes_for_permission."""
         return {Scope(s) for s in self._state_for(permission).scopes}
+
+    def latest_version(self, *, db_lock: bool = False) -> int:
+        """See VersionedImplicitResourceService.latest_version."""
+        return GlobalScopeState.get_latest_version(for_share=db_lock)
 
 
 SCOPE_RESOURCE_TYPE: dict[Scope, str] = {
@@ -450,12 +478,6 @@ def resolve_workspace_scope(resource_id: str, tenant: Tenant) -> tuple[Scope, bo
     return Scope.DEFAULT, ws_type == Workspace.Types.STANDARD
 
 
-"""
-A global ImplicitResourceService that uses database state.
-"""
-default_implicit_resource_service: ImplicitResourceService = DatabaseImplicitResourceService()
-
-
 def implicit_resource_service_or_default(service: ImplicitResourceService | None) -> ImplicitResourceService:
     """Return the provided ImplicitResourceServe if not None, otherwise the default ImplicitResourceService."""
     if service is None:
@@ -476,48 +498,56 @@ class PermissionScopeCache:
     the mapping from the database.
     """
 
-    def __init__(self, scope_service: ImplicitResourceService):
+    def __init__(self, scope_service: VersionedImplicitResourceService):
         """Create a cache backed by the given scope service."""
         self._scope_service = scope_service
 
         self._ids_by_scope: dict[Scope, frozenset[int]] | None = None
         self._explicit_default_ids: frozenset[int] | None = None
         self._all_scope_only_ids: frozenset[int] | None = None
-        self._ready = False
+        self._cached_version: int | None = None
 
+    @transaction.atomic
     def _build(self):
-        from management.permission.model import Permission
+        # Take a lock so that we have a consistent view of scope states.
+        new_version = self._scope_service.latest_version(db_lock=True)
 
-        if self._ready:
+        if self._cached_version == new_version:
             return
 
-        # Includes Scope.ALL so ALL-scoped permissions are bucketed separately from concrete scopes
         result: dict[Scope, set[int]] = {scope: set() for scope in Scope}
         explicit_default: set[int] = set()
         all_scope_only_ids: set[int] = set()
 
-        for row in Permission.objects.values_list("id", "permission", named=True):
-            scopes = self._scope_service.all_scopes_for_permission(row.permission)
+        for scope_state in PermissionScopeState.objects.all():
+            scopes = {Scope(s) for s in scope_state.scopes}
+            permission_id = scope_state.permission_id
+
+            if scope_state.version > new_version:
+                raise RuntimeError(
+                    f"Found permission scope version {scope_state.version} larger than "
+                    f"global latest version {new_version}"
+                )
 
             if scopes == {Scope.ALL}:
-                all_scope_only_ids.add(row.id)
+                all_scope_only_ids.add(permission_id)
                 continue
 
             scopes.discard(Scope.ALL)
 
             for scope in scopes:
-                result[scope].add(row.id)
+                result[scope].add(permission_id)
 
-                if scope == Scope.DEFAULT and self._scope_service.is_explicitly_scoped(row.permission):
-                    explicit_default.add(row.id)
+                if scope == Scope.DEFAULT and scope_state.is_explicitly_scoped:
+                    explicit_default.add(permission_id)
 
         self._ids_by_scope = {s: frozenset(ids) for s, ids in result.items()}
         self._explicit_default_ids = frozenset(explicit_default)
         self._all_scope_only_ids = frozenset(all_scope_only_ids)
-        self._ready = True
+        self._cached_version = new_version
 
     def _assert_built_value[T](self, value: T | None) -> T:
-        assert self._ready
+        assert self._cached_version is not None
         assert value is not None
         return value
 
@@ -553,12 +583,13 @@ class PermissionScopeCache:
 
     def invalidate(self):
         """Clear the cached mapping so it is rebuilt on next access."""
-        self._ready = False
+        self._cached_version = None
         self._ids_by_scope = None
         self._explicit_default_ids = None
         self._all_scope_only_ids = None
 
 
+default_implicit_resource_service: VersionedImplicitResourceService = DatabaseImplicitResourceService()
 permission_scope_cache = PermissionScopeCache(default_implicit_resource_service)
 
 

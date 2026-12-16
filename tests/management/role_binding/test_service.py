@@ -25,11 +25,6 @@ from management.exceptions import InvalidFieldError, NotFoundError, RequiredFiel
 from management.inventory_replicator.inventory_replicator import InventoryReplicator, ReplicationEventType
 from management.inventory_replicator.outbox_replicator import OutboxReplicator
 from management.models import Group, Permission, Principal, Role, Workspace
-from management.permission.scope_service import (
-    ConfiguredImplicitResourceService,
-    ImplicitResourceService,
-    PermissionScopeCache,
-)
 from management.principal.model import Principal as PrincipalModel
 from management.role.v2_model import PlatformRoleV2, RoleV2, SeededRoleV2
 from management.role.v2_service import RoleV2Service
@@ -50,7 +45,7 @@ from migration_tool.in_memory_tuples import (
     subject,
 )
 from tests.identity_request import IdentityRequest
-from tests.v2_util import bootstrap_tenant_for_v2_test, get_or_create_test_permission
+from tests.v2_util import bootstrap_tenant_for_v2_test, get_or_create_test_permission, override_scopes
 
 from api.models import Tenant
 
@@ -126,10 +121,6 @@ class _ReplicationAssertionsMixin:
             f"\nExpected ({len(expected)}):\n{self._format_tuples(expected)}"
             f"\nActual ({len(actual)}):\n{self._format_tuples(actual)}",
         )
-
-
-def _patch_scope_service(scope_service: ImplicitResourceService):
-    return patch("management.role.v2_util.permission_scope_cache", PermissionScopeCache(scope_service))
 
 
 class FieldSelectionTests(TestCase):
@@ -2633,16 +2624,11 @@ class UpdateRoleBindingsForSubjectTests(_ReplicationAssertionsMixin, IdentityReq
 
     def test_update_rejects_tenant_scoped_role_on_workspace(self):
         """Binding a tenant-scoped role to a workspace should fail."""
-        scope_service = ConfiguredImplicitResourceService(
-            tenant_scope_permissions=["tenant_app:*:*"],
-            root_scope_permissions=[],
-        )
-
         tenant_perm = get_or_create_test_permission("tenant_app:res:read")
         tenant_role = RoleV2.objects.create(name="tenant_role", description="Tenant", tenant=self.tenant)
         tenant_role.permissions.add(tenant_perm)
 
-        with _patch_scope_service(scope_service):
+        with override_scopes(tenant="tenant_app:*:*"):
             with self.assertRaises(InvalidFieldError) as ctx:
                 self.service.update_role_bindings_for_subject(
                     resource_type="workspace",
@@ -2655,12 +2641,7 @@ class UpdateRoleBindingsForSubjectTests(_ReplicationAssertionsMixin, IdentityReq
 
     def test_update_rejects_default_scoped_role_on_root_workspace(self):
         """Binding a default-scoped role to the root workspace should fail."""
-        scope_service = ConfiguredImplicitResourceService(
-            tenant_scope_permissions=[],
-            root_scope_permissions=["root_app:*:*"],
-        )
-
-        with _patch_scope_service(scope_service):
+        with override_scopes(root="root_app:*:*"):
             with self.assertRaises(InvalidFieldError) as ctx:
                 self.service.update_role_bindings_for_subject(
                     resource_type="workspace",
@@ -2673,12 +2654,7 @@ class UpdateRoleBindingsForSubjectTests(_ReplicationAssertionsMixin, IdentityReq
 
     def test_update_rejects_default_scoped_role_on_tenant(self):
         """Binding a default-scoped role to a tenant resource should fail."""
-        scope_service = ConfiguredImplicitResourceService(
-            tenant_scope_permissions=["tenant_app:*:*"],
-            root_scope_permissions=[],
-        )
-
-        with _patch_scope_service(scope_service):
+        with override_scopes(tenant="tenant_app:*:*"):
             with self.assertRaises(InvalidFieldError) as ctx:
                 self.service.update_role_bindings_for_subject(
                     resource_type="tenant",
@@ -2691,16 +2667,11 @@ class UpdateRoleBindingsForSubjectTests(_ReplicationAssertionsMixin, IdentityReq
 
     def test_update_allows_correctly_scoped_role_on_root_workspace(self):
         """A root-scoped role should be accepted on the root workspace."""
-        scope_service = ConfiguredImplicitResourceService(
-            tenant_scope_permissions=[],
-            root_scope_permissions=["root_app:*:*"],
-        )
-
         root_perm = get_or_create_test_permission("root_app:res:read")
         root_role = RoleV2.objects.create(name="root_role", description="Root", tenant=self.tenant)
         root_role.permissions.add(root_perm)
 
-        with _patch_scope_service(scope_service):
+        with override_scopes(root="root_app:*:*"):
             result = self.service.update_role_bindings_for_subject(
                 resource_type="workspace",
                 resource_id=str(self.root_workspace.id),
@@ -2712,20 +2683,13 @@ class UpdateRoleBindingsForSubjectTests(_ReplicationAssertionsMixin, IdentityReq
 
     def test_update_rejects_explicit_default_role_on_standard_workspace(self):
         """Binding an explicit-DEFAULT role to a standard workspace should fail."""
-        scope_service = ConfiguredImplicitResourceService(
-            tenant_scope_permissions=["rbac:*:*"],
-            root_scope_permissions=[],
-            default_scope_permissions=["rbac:role_binding:*"],
-        )
-        scope_cache = PermissionScopeCache(scope_service)
-
         explicit_perm = get_or_create_test_permission("rbac:role_binding:read")
         explicit_role = RoleV2.objects.create(
             name="explicit_default", description="Explicit DEFAULT", tenant=self.tenant
         )
         explicit_role.permissions.add(explicit_perm)
 
-        with _patch_scope_service(scope_service):
+        with override_scopes(tenant="rbac:*:*", default="rbac:role_binding:*"):
             with self.assertRaises(InvalidFieldError) as ctx:
                 self.service.update_role_bindings_for_subject(
                     resource_type="workspace",
@@ -2739,15 +2703,9 @@ class UpdateRoleBindingsForSubjectTests(_ReplicationAssertionsMixin, IdentityReq
 
     def test_update_rejects_permissionless_role_on_standard_workspace(self):
         """Binding a permissionless role to a standard workspace should fail."""
-        scope_service = ConfiguredImplicitResourceService(
-            tenant_scope_permissions=[],
-            root_scope_permissions=[],
-        )
-        scope_cache = PermissionScopeCache(scope_service)
-
         permissionless_role = RoleV2.objects.create(name="no_perms", description="No permissions", tenant=self.tenant)
 
-        with _patch_scope_service(scope_service):
+        with override_scopes.all_default():
             with self.assertRaises(InvalidFieldError) as ctx:
                 self.service.update_role_bindings_for_subject(
                     resource_type="workspace",
@@ -2761,13 +2719,6 @@ class UpdateRoleBindingsForSubjectTests(_ReplicationAssertionsMixin, IdentityReq
 
     def test_update_rejects_mixed_default_and_granular_role_on_standard_workspace(self):
         """Binding a role with both explicit-DEFAULT and workspace-granular permissions to a standard workspace should fail."""
-        scope_service = ConfiguredImplicitResourceService(
-            tenant_scope_permissions=[],
-            root_scope_permissions=[],
-            default_scope_permissions=["explicit_app:*:*"],
-        )
-        scope_cache = PermissionScopeCache(scope_service)
-
         explicit_perm = get_or_create_test_permission("explicit_app:resource:read")
         granular_perm = get_or_create_test_permission("other_app:resource:read")
         mixed_role = RoleV2.objects.create(
@@ -2775,7 +2726,7 @@ class UpdateRoleBindingsForSubjectTests(_ReplicationAssertionsMixin, IdentityReq
         )
         mixed_role.permissions.add(explicit_perm, granular_perm)
 
-        with _patch_scope_service(scope_service):
+        with override_scopes(default="explicit_app:*:*"):
             with self.assertRaises(InvalidFieldError) as ctx:
                 self.service.update_role_bindings_for_subject(
                     resource_type="workspace",
@@ -2789,19 +2740,11 @@ class UpdateRoleBindingsForSubjectTests(_ReplicationAssertionsMixin, IdentityReq
 
     def test_update_allows_workspace_granular_role_on_standard_workspace(self):
         """Binding a workspace-granular (fallback-DEFAULT) role to a standard workspace should succeed."""
-
-        scope_service = ConfiguredImplicitResourceService(
-            tenant_scope_permissions=[],
-            root_scope_permissions=[],
-            default_scope_permissions=["explicit_app:*:*"],
-        )
-        scope_cache = PermissionScopeCache(scope_service)
-
         granular_perm = get_or_create_test_permission("other_app:resource:read")
         granular_role = RoleV2.objects.create(name="ws_granular", description="Workspace-granular", tenant=self.tenant)
         granular_role.permissions.add(granular_perm)
 
-        with _patch_scope_service(scope_service):
+        with override_scopes(default="explicit_app:*:*"):
             result = self.service.update_role_bindings_for_subject(
                 resource_type="workspace",
                 resource_id=str(self.workspace.id),
@@ -2813,20 +2756,13 @@ class UpdateRoleBindingsForSubjectTests(_ReplicationAssertionsMixin, IdentityReq
 
     def test_update_allows_explicit_default_role_on_default_workspace(self):
         """Binding an explicit-DEFAULT role to the default workspace should succeed."""
-        scope_service = ConfiguredImplicitResourceService(
-            tenant_scope_permissions=[],
-            root_scope_permissions=[],
-            default_scope_permissions=["explicit_app:*:*"],
-        )
-        scope_cache = PermissionScopeCache(scope_service)
-
         explicit_perm = get_or_create_test_permission("explicit_app:resource:read")
         explicit_role = RoleV2.objects.create(
             name="explicit_default", description="Explicit DEFAULT", tenant=self.tenant
         )
         explicit_role.permissions.add(explicit_perm)
 
-        with _patch_scope_service(scope_service):
+        with override_scopes(default="explicit_app:*:*"):
             result = self.service.update_role_bindings_for_subject(
                 resource_type="workspace",
                 resource_id=str(self.default_workspace.id),
@@ -2836,13 +2772,8 @@ class UpdateRoleBindingsForSubjectTests(_ReplicationAssertionsMixin, IdentityReq
             )
         self.assertEqual({r.uuid for r in result.roles}, {explicit_role.uuid})
 
-    def _all_scope_service(self):
-        """Return (scope_service, scope_cache) configured with only an ALL-scoped permission."""
-        return ConfiguredImplicitResourceService(
-            tenant_scope_permissions=[],
-            root_scope_permissions=[],
-            all_scope_permissions=["all_app:*:*"],
-        )
+    def _override_all_scoped_permissions(self):
+        return override_scopes(all="all_app:*:*")
 
     def _create_all_scope_role(self, name="all_scope_role"):
         """Create and return a role with a single ALL-scoped permission."""
@@ -2853,10 +2784,9 @@ class UpdateRoleBindingsForSubjectTests(_ReplicationAssertionsMixin, IdentityReq
 
     def test_update_allows_all_scope_only_role_on_standard_workspace(self):
         """Binding a role with only Scope.ALL permissions to a standard workspace should succeed."""
-        scope_service = self._all_scope_service()
         all_role = self._create_all_scope_role()
 
-        with _patch_scope_service(scope_service):
+        with self._override_all_scoped_permissions():
             result = self.service.update_role_bindings_for_subject(
                 resource_type="workspace",
                 resource_id=str(self.workspace.id),
@@ -2875,10 +2805,9 @@ class UpdateRoleBindingsForSubjectTests(_ReplicationAssertionsMixin, IdentityReq
 
     def test_update_allows_all_scope_only_role_on_root_workspace(self):
         """Binding a role with only Scope.ALL permissions to the root workspace should succeed."""
-        scope_service = self._all_scope_service()
         all_role = self._create_all_scope_role()
 
-        with _patch_scope_service(scope_service):
+        with self._override_all_scoped_permissions():
             result = self.service.update_role_bindings_for_subject(
                 resource_type="workspace",
                 resource_id=str(self.root_workspace.id),
@@ -2897,10 +2826,9 @@ class UpdateRoleBindingsForSubjectTests(_ReplicationAssertionsMixin, IdentityReq
 
     def test_update_allows_all_scope_only_role_on_tenant(self):
         """Binding a role with only Scope.ALL permissions to the tenant should succeed."""
-        scope_service = self._all_scope_service()
         all_role = self._create_all_scope_role()
 
-        with _patch_scope_service(scope_service):
+        with self._override_all_scoped_permissions():
             result = self.service.update_role_bindings_for_subject(
                 resource_type="tenant",
                 resource_id=self.tenant.tenant_resource_id(),
@@ -2919,11 +2847,9 @@ class UpdateRoleBindingsForSubjectTests(_ReplicationAssertionsMixin, IdentityReq
 
     def test_update_rejects_permissionless_role_still_validated(self):
         """A permissionless role (empty permissions) is not treated as all-scope-only and is still validated."""
-        scope_service = self._all_scope_service()
-
         permissionless_role = RoleV2.objects.create(name="no_perms", description="No permissions", tenant=self.tenant)
 
-        with _patch_scope_service(scope_service):
+        with self._override_all_scoped_permissions():
             with self.assertRaises(InvalidFieldError) as ctx:
                 self.service.update_role_bindings_for_subject(
                     resource_type="workspace",
