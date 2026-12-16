@@ -69,6 +69,7 @@ from migration_tool.in_memory_tuples import (
     subject,
 )
 from tests.identity_request import IdentityRequest
+from tests.logging_util import enable_logging
 from tests.management.notifications.utils import collected_rh_events
 from tests.management.role.test_dual_write import RbacFixture
 
@@ -446,6 +447,35 @@ class RoleDefinerTests(IdentityRequest):
                     )
                 ),
             )
+
+    @patch("management.role.definer.destructive_ok", return_value=True)
+    def test_seed_permissions_failure_preserves_stale_permissions(self, _):
+        """Test that an exception during permission seeding aborts permission deletion."""
+        stale_permission = Permission.objects.create(permission="dummy:stale:permission", tenant=self.public_tenant)
+
+        original_update_or_create = Permission.objects.update_or_create
+        failed = False
+
+        def fail_once(*args, **kwargs):
+            nonlocal failed
+            if not failed:
+                failed = True
+                raise RuntimeError("Simulated failure during permission seeding")
+            return original_update_or_create(*args, **kwargs)
+
+        with patch.object(Permission.objects, "update_or_create", side_effect=fail_once):
+            with enable_logging(), self.assertLogs("management.role.definer", level="WARNING") as cm:
+                seed_permissions()
+
+        self.assertTrue(failed, "Expected update_or_create to have failed at least once")
+        self.assertTrue(
+            any("Permissions cannot be removed due to prior errors" in msg for msg in cm.output),
+            "Expected warning log about permissions not being removed due to prior errors",
+        )
+        self.assertTrue(
+            Permission.objects.filter(id=stale_permission.id).exists(),
+            "Stale permission should not be deleted when seeding encounters an error",
+        )
 
     def is_create_event(self, relation: str, evt: ReplicationEvent) -> bool:
         return evt.event_type == ReplicationEventType.CREATE_SYSTEM_ROLE and any(
