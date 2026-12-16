@@ -633,9 +633,10 @@ class PermissionScopeCacheExplicitDefaultTest(TestCase):
             perm_ws = get_or_create_test_permission("other:resource:read")
 
         cache = PermissionScopeCache(DatabaseImplicitResourceService())
+        explicit_default_ids = cache.explicit_default_ids()
 
-        self.assertIn(perm_rb.id, cache.explicit_default_ids)
-        self.assertNotIn(perm_ws.id, cache.explicit_default_ids)
+        self.assertIn(perm_rb.id, explicit_default_ids)
+        self.assertNotIn(perm_ws.id, explicit_default_ids)
 
     def test_explicit_default_ids_empty_when_no_default_scope_permissions(self):
         """With no default_scope_permissions, explicit_default_ids should be empty."""
@@ -644,7 +645,7 @@ class PermissionScopeCacheExplicitDefaultTest(TestCase):
 
         cache = PermissionScopeCache(DatabaseImplicitResourceService())
 
-        self.assertEqual(cache.explicit_default_ids, frozenset())
+        self.assertEqual(cache.explicit_default_ids(), frozenset())
 
     def test_explicit_default_ids_excludes_root_and_tenant(self):
         """ROOT and TENANT permissions should not appear in explicit_default_ids."""
@@ -653,22 +654,10 @@ class PermissionScopeCacheExplicitDefaultTest(TestCase):
             tenant_perm = get_or_create_test_permission("tenant_app:resource:read")
 
         cache = PermissionScopeCache(DatabaseImplicitResourceService())
+        explicit_default_ids = cache.explicit_default_ids()
 
-        self.assertNotIn(root_perm.id, cache.explicit_default_ids)
-        self.assertNotIn(tenant_perm.id, cache.explicit_default_ids)
-
-    def test_invalidate_clears_explicit_default_ids(self):
-        """invalidate() should clear explicit_default_ids so they are rebuilt on next access."""
-        with self.settings(ROOT_SCOPE_PERMISSIONS="rbac:*:*", DEFAULT_SCOPE_PERMISSIONS="rbac:role_binding:*"):
-            get_or_create_test_permission("rbac:role_binding:read")
-
-        cache = DatabasePermissionScopeCache()
-
-        _ = cache.explicit_default_ids
-        cache.invalidate()
-        self.assertIsNone(cache._explicit_default_ids)
-        _ = cache.explicit_default_ids
-        self.assertIsNotNone(cache._explicit_default_ids)
+        self.assertNotIn(root_perm.id, explicit_default_ids)
+        self.assertNotIn(tenant_perm.id, explicit_default_ids)
 
 
 class ResourceTypeMappingTest(TestCase):

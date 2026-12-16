@@ -95,9 +95,10 @@ def filter_v2_role_bindable_to_resource(
             matching_scopes = {Scope.DEFAULT}
 
     # Find roles that contain only (but at least one) ALL-scoped permission.
+    all_scope_only_ids = permission_scope_cache.all_scope_only_ids()
     all_scope_only_roles = (
-        queryset.filter(permissions__id__in=permission_scope_cache.all_scope_only_ids)
-        .exclude(permissions__in=Permission.objects.exclude(id__in=permission_scope_cache.all_scope_only_ids))
+        queryset.filter(permissions__id__in=all_scope_only_ids)
+        .exclude(permissions__in=Permission.objects.exclude(id__in=all_scope_only_ids))
         .values_list("pk", flat=True)
     )
 
@@ -119,7 +120,7 @@ def filter_v2_role_bindable_to_resource(
         queryset = queryset.exclude(excluded_scope_filter)
 
     if is_standard_workspace:
-        explicit_default_ids = permission_scope_cache.explicit_default_ids
+        explicit_default_ids = permission_scope_cache.explicit_default_ids()
         if explicit_default_ids:
             queryset = queryset.exclude(permissions__id__in=explicit_default_ids)
         queryset = queryset.filter(permissions__isnull=False).distinct()

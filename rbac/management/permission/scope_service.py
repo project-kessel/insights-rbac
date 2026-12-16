@@ -556,15 +556,14 @@ class PermissionScopeCache:
         if Scope.ALL in scopes:
             raise ValueError("It is not meaningful to find IDs for ALL scopes; see all_scope_only_ids.")
 
-        return frozenset().union(*(self.ids_by_scope.get(s, frozenset()) for s in scopes))
+        ids_by_scope = self.ids_by_scope()
+        return frozenset().union(*(ids_by_scope.get(s, frozenset()) for s in scopes))
 
-    @property
     def ids_by_scope(self) -> dict[Scope, frozenset[int]]:
         """Return the cached mapping, building it on first access."""
         self._build()
         return self._assert_built_value(self._ids_by_scope)
 
-    @property
     def explicit_default_ids(self) -> frozenset[int]:
         """Return Permission IDs that are explicitly configured as DEFAULT scope.
 
@@ -575,7 +574,6 @@ class PermissionScopeCache:
         self._build()
         return self._assert_built_value(self._explicit_default_ids)
 
-    @property
     def all_scope_only_ids(self) -> frozenset[int]:
         """Return permission IDs whose only scope is ALL."""
         self._build()
