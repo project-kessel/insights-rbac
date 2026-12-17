@@ -478,6 +478,27 @@ def seed_permissions():
                         f"Failed to update or create permissions for: " f"{app_name}:{resource} with error: {e}"
                     )
 
+    with transaction.atomic():
+        new_scope_version = GlobalScopeState.get_latest_version(for_update=True) + 1
+        permissions_missing_state = list(Permission.objects.exclude(scope_state__isnull=False))
+
+        if permissions_missing_state:
+            # Prevent DatabaseImplicitResourceService from failing due to a missing scope state. Any incorrect
+            # assignments will eventually be fixed once the correct scopes are stored.
+            PermissionScopeState.objects.bulk_create(
+                [
+                    PermissionScopeState(
+                        permission=p,
+                        version=new_scope_version,
+                        scopes=[int(Scope.DEFAULT)],
+                        is_explicitly_scoped=False,
+                    )
+                    for p in permissions_missing_state
+                ]
+            )
+
+            GlobalScopeState.set_latest_version(new_scope_version)
+
     if seeding_failed:
         logger.warning("Permissions cannot be removed due to prior errors.")
         return

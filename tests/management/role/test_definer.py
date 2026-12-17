@@ -436,6 +436,20 @@ class RoleDefinerTests(IdentityRequest):
         assert_scope_state("inventory:hosts:*", {Scope.DEFAULT}, updated=False, explicitly_scoped=False)
         assert_scope_state("approval:actions:create", {Scope.DEFAULT}, updated=True, explicitly_scoped=False)
 
+    def test_seed_permissions_scope_fallback(self):
+        """Test that fallback scope states are created with an incorrect scope configuration."""
+        permission = get_or_create_test_permission("rbac:*:*")
+        PermissionScopeState.objects.all().delete()
+
+        prior_version = GlobalScopeState.get_latest_version()
+
+        with self.settings(TENANT_SCOPE_PERMISSIONS="rbac:*:*", ROOT_SCOPE_PERMISSIONS="rbac:*:*"):
+            seed_permissions()
+
+        scope_state = PermissionScopeState.objects.get(permission=permission)
+        self.assertGreater(scope_state.version, prior_version)
+        self.assertCountEqual([int(Scope.DEFAULT)], scope_state.scopes)
+
     def test_try_seed_permissions_update_description(self):
         """Test permission seeding update description, skip string configs."""
         permission_string = "approval:templates:read"
