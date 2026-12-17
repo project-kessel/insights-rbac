@@ -21,6 +21,7 @@ from unittest import TestCase
 from management.models import Permission
 from management.permission.model import PermissionValue
 from tests.identity_request import IdentityRequest
+from tests.v2_util import get_or_create_test_permission
 
 INVALID_PERMISSION_TUPLES = [
     # Invalid due to None.
@@ -151,8 +152,8 @@ class PermissionModelTests(IdentityRequest):
         """Set up the permission model tests."""
         super().setUp()
 
-        self.dependency_permission = Permission.objects.create(permission="rbac:roles:read", tenant=self.tenant)
-        self.permission = Permission.objects.create(permission="rbac:roles:write", tenant=self.tenant)
+        self.dependency_permission = get_or_create_test_permission("rbac:roles:read")
+        self.permission = get_or_create_test_permission("rbac:roles:write")
         self.permission.save()
         self.permission.permissions.add(self.dependency_permission)
 

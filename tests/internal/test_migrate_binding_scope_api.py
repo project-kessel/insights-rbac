@@ -62,7 +62,7 @@ from tests.util import (
     assert_v1_v2_tuples_fully_consistent,
     assert_v2_tuples_consistent,
 )
-from tests.v2_util import bootstrap_tenant_for_v2_test, seed_v2_role_from_v1
+from tests.v2_util import bootstrap_tenant_for_v2_test, get_or_create_test_permission, seed_v2_role_from_v1
 
 from api.cross_access.model import CrossAccountRequest
 from api.models import Tenant
@@ -91,19 +91,6 @@ class BindingScopeMigrationAPITest(TestCase):
 
         self.root_workspace = bootstrap_result.root_workspace
         self.default_workspace = bootstrap_result.default_workspace
-
-        # Create permissions
-        self.default_permission = Permission.objects.create(
-            tenant=self.tenant,
-            application="inventory",
-            resource_type="hosts",
-            verb="read",
-            permission="inventory:hosts:read",
-        )
-
-        self.root_permission = Permission.objects.create(
-            tenant=self.tenant, application="rbac", resource_type="group", verb="read", permission="rbac:group:read"
-        )
 
     def tearDown(self):
         with self.subTest(msg="V2 consistency"):
@@ -170,13 +157,7 @@ class BindingScopeMigrationReplicatorTest(TestCase):
         self.default_workspace = bootstrap_result.default_workspace
 
         # Create permission
-        self.permission = Permission.objects.create(
-            tenant=self.tenant,
-            application="inventory",
-            resource_type="hosts",
-            verb="read",
-            permission="inventory:hosts:read",
-        )
+        self.permission = get_or_create_test_permission("inventory:hosts:read")
 
     def tearDown(self):
         with self.subTest(msg="V2 consistency"):
@@ -247,25 +228,9 @@ class BindingScopeMigrationTupleVerificationTest(TestCase):
         self.default_workspace = bootstrap_result.default_workspace
 
         # Create permissions
-        self.default_permission = Permission.objects.create(
-            tenant=self.tenant,
-            application="inventory",
-            resource_type="hosts",
-            verb="read",
-            permission="inventory:hosts:read",
-        )
-
-        self.root_permission = Permission.objects.create(
-            tenant=self.tenant, application="rbac", resource_type="group", verb="read", permission="rbac:group:read"
-        )
-
-        self.tenant_permission = Permission.objects.create(
-            tenant=self.tenant,
-            application="cost-management",
-            resource_type="cost",
-            verb="read",
-            permission="cost-management:cost:read",
-        )
+        self.default_permission = get_or_create_test_permission("inventory:hosts:read")
+        self.root_permission = get_or_create_test_permission("rbac:group:read")
+        self.tenant_permission = get_or_create_test_permission("cost-management:cost:read")
 
     def tearDown(self):
         # Not all tests use self.tuples
@@ -554,13 +519,7 @@ class SystemRoleBindingMigrationTest(TestCase):
         self.default_workspace = bootstrap_result.default_workspace
 
         # Create permissions in public tenant
-        self.root_permission = Permission.objects.create(
-            tenant=self.public_tenant,
-            application="rbac",
-            resource_type="group",
-            verb="read",
-            permission="rbac:group:read",
-        )
+        self.root_permission = get_or_create_test_permission("rbac:group:read")
 
     def tearDown(self):
         # Not all tests actually use self.tuples.
@@ -799,13 +758,7 @@ class SystemRoleBindingMigrationTest(TestCase):
         - Verify binding is created with correct data
         """
         # Create permission
-        perm = Permission.objects.create(
-            tenant=self.tenant,
-            application="inventory",
-            resource_type="groups",
-            verb="read",
-            permission="inventory:groups:read",
-        )
+        perm = get_or_create_test_permission("inventory:groups:read")
 
         # Create a specific workspace for the resource definition
         specific_workspace = Workspace.objects.create(
@@ -1369,20 +1322,8 @@ class MixedScopeBindingMigrationTest(TestCase):
 
     def test_custom_role_migrates_from_tenant_only_to_split(self):
         """A custom role with mixed permissions migrated from tenant-only binding to tenant + workspace bindings."""
-        sub_perm = Permission.objects.create(
-            tenant=self.tenant,
-            application="subscriptions",
-            resource_type="organization",
-            verb="read",
-            permission="subscriptions:organization:read",
-        )
-        inv_perm = Permission.objects.create(
-            tenant=self.tenant,
-            application="inventory",
-            resource_type="hosts",
-            verb="read",
-            permission="inventory:hosts:read",
-        )
+        sub_perm = get_or_create_test_permission("subscriptions:organization:read")
+        inv_perm = get_or_create_test_permission("inventory:hosts:read")
 
         role = Role.objects.create(tenant=self.tenant, name="Mixed Custom Role", system=False)
         Access.objects.create(role=role, permission=sub_perm, tenant=self.tenant)
@@ -1445,20 +1386,8 @@ class MixedScopeBindingMigrationTest(TestCase):
 
     def test_system_role_migrates_from_tenant_only_to_split(self):
         """A system role binding for a group migrates from tenant-only to tenant + workspace scoped bindings."""
-        sub_perm = Permission.objects.create(
-            tenant=self.public_tenant,
-            application="subscriptions",
-            resource_type="organization",
-            verb="read",
-            permission="subscriptions:organization:read",
-        )
-        inv_perm = Permission.objects.create(
-            tenant=self.public_tenant,
-            application="inventory",
-            resource_type="hosts",
-            verb="read",
-            permission="inventory:hosts:read",
-        )
+        sub_perm = get_or_create_test_permission("subscriptions:organization:read")
+        inv_perm = get_or_create_test_permission("inventory:hosts:read")
 
         system_role = Role.objects.create(
             tenant=self.public_tenant,

@@ -71,6 +71,7 @@ from migration_tool.in_memory_tuples import (
 from tests.identity_request import IdentityRequest
 from tests.management.notifications.utils import collected_rh_events
 from tests.management.role.test_dual_write import RbacFixture
+from tests.v2_util import get_or_create_test_permission
 
 from api.models import Tenant
 
@@ -127,10 +128,6 @@ class RoleDefinerTests(IdentityRequest):
     def _seed_roles_and_permissions(self):
         seed_permissions()
         seed_roles()
-
-    def _ensure_permission(self, permission: str):
-        p, _ = Permission.objects.get_or_create(permission=permission, tenant=self.public_tenant)
-        return p
 
     def test_role_create(self):
         """Test that we can run a role seeding update."""
@@ -196,7 +193,7 @@ class RoleDefinerTests(IdentityRequest):
         non_platform_role_to_update = Role.objects.get(name="User Access administrator")
         non_platform_role_to_update.version = 0
         access = non_platform_role_to_update.access.first()
-        access.permission = Permission.objects.get(permission="rbac:principal:read")
+        access.permission = get_or_create_test_permission("rbac:principal:read")
         non_platform_role_to_update.save()
         access.save()
 
@@ -205,7 +202,7 @@ class RoleDefinerTests(IdentityRequest):
         platform_role_to_update.version = 0
         access = platform_role_to_update.access.first()
         # Create the permission if it doesn't exist, then use it
-        write_permission = self._ensure_permission("notifications:notifications:write")
+        write_permission = get_or_create_test_permission("notifications:notifications:write")
         access.permission = write_permission
         platform_role_to_update.save()
         access.save()
@@ -365,7 +362,7 @@ class RoleDefinerTests(IdentityRequest):
         """Test permission seeding update description, skip string configs."""
         permission_string = "approval:templates:read"
         self.assertFalse(len(Permission.objects.all()))
-        Permission.objects.create(permission=permission_string, tenant=self.public_tenant)
+        get_or_create_test_permission(permission_string)
 
         try:
             seed_permissions()
@@ -390,9 +387,7 @@ class RoleDefinerTests(IdentityRequest):
         self.assertFalse(len(Permission.objects.all()))
 
         # Create a permission in the database that's not in config
-        permission_to_delete = Permission.objects.create(
-            permission="dummy:permission:delete", tenant=self.public_tenant
-        )
+        permission_to_delete = get_or_create_test_permission("dummy:permission:delete")
         relation_tuples = InMemoryTuples()
         replicator = InMemoryRelationReplicator(relation_tuples)
         replicate.side_effect = replicator.replicate
@@ -509,7 +504,7 @@ class RoleDefinerTests(IdentityRequest):
 
         # create a role in the database that's not in config
         role_to_delete = Role.objects.create(name="dummy_role_delete", system=True, tenant=self.public_tenant)
-        permission = self._ensure_permission("inventory:hosts:read")
+        permission = get_or_create_test_permission("inventory:hosts:read")
         _ = Access.objects.create(permission=permission, role=role_to_delete, tenant=self.public_tenant)
 
         role_to_delete.save()
@@ -799,7 +794,7 @@ class RoleDefinerTests(IdentityRequest):
         mock_listdir.return_value = ["role.json"]
         mock_isfile.return_value = True
 
-        self._ensure_permission("dummy:hosts:read")
+        get_or_create_test_permission("dummy:hosts:read")
 
         # create a role in the database that exists in config
         Role.objects.create(name="dummy_role_update", system=True, version=1, tenant=self.public_tenant)
@@ -858,8 +853,8 @@ class RoleDefinerTests(IdentityRequest):
         mock_listdir.return_value = ["role.json"]
         mock_isfile.return_value = True
 
-        read_permission = self._ensure_permission("dummy:hosts:read")
-        self._ensure_permission("dummy:hosts:write")
+        read_permission = get_or_create_test_permission("dummy:hosts:read")
+        get_or_create_test_permission("dummy:hosts:write")
 
         # create a role in the database that exists in config with no changes.
         existing_role = Role.objects.create(
@@ -897,7 +892,7 @@ class RoleDefinerTests(IdentityRequest):
         mock_listdir.return_value = ["role.json"]
         mock_isfile.return_value = True
 
-        self._ensure_permission("dummy:hosts:read")
+        get_or_create_test_permission("dummy:hosts:read")
 
         # create a role in the database that exists in config for both public tenant and custom tenant
         Role.objects.create(name="dummy_role_update", system=True, version=1, tenant=self.public_tenant)
@@ -927,7 +922,7 @@ class RoleDefinerTests(IdentityRequest):
         mock_listdir.return_value = ["test_role.json"]
         mock_isfile.return_value = True
 
-        self._ensure_permission("inventory:hosts:read")
+        get_or_create_test_permission("inventory:hosts:read")
 
         # Call seed_roles which should trigger _generate_relations_for_role
         seed_roles()
@@ -1500,10 +1495,7 @@ class V2RoleSeedingTests(IdentityRequest):
         self.assertGreater(len(initial_v2_permissions), 0, "Should have initial permissions")
 
         # Add a new permission to V1 role
-        new_permission, _ = Permission.objects.get_or_create(
-            permission="test:resource:action",
-            tenant=self.public_tenant,
-        )
+        new_permission = get_or_create_test_permission("test:resource:action")
         Access.objects.create(permission=new_permission, role=v1_role, tenant=self.public_tenant)
 
         # Bump version to trigger update
@@ -1556,12 +1548,8 @@ class SeedMixedScopeTest(IdentityRequest):
             tenant=self.public_tenant,
         )
         # subscriptions → TENANT, advisor → ROOT
-        sub_perm, _ = Permission.objects.get_or_create(
-            permission="subscriptions:organization:read", tenant=self.public_tenant
-        )
-        adv_perm, _ = Permission.objects.get_or_create(
-            permission="advisor:recommendation:read", tenant=self.public_tenant
-        )
+        sub_perm = get_or_create_test_permission("subscriptions:organization:read")
+        adv_perm = get_or_create_test_permission("advisor:recommendation:read")
         Access.objects.create(role=role, permission=sub_perm, tenant=self.public_tenant)
         Access.objects.create(role=role, permission=adv_perm, tenant=self.public_tenant)
 
@@ -1619,9 +1607,7 @@ class SeedMixedScopeTest(IdentityRequest):
             platform_default=True,
             tenant=self.public_tenant,
         )
-        sub_perm, _ = Permission.objects.get_or_create(
-            permission="subscriptions:organization:read", tenant=self.public_tenant
-        )
+        sub_perm = get_or_create_test_permission("subscriptions:organization:read")
         Access.objects.create(role=role, permission=sub_perm, tenant=self.public_tenant)
 
         handler = SeedingInventoryApiDualWriteHandler(role=role, replicator=InMemoryRelationReplicator(tuples))
@@ -1647,9 +1633,7 @@ class SeedMixedScopeTest(IdentityRequest):
         self.assertEqual(len(root_tuples_before), 0, "Should NOT have ROOT parent initially")
 
         # Phase 2: add a ROOT-scoped permission (advisor) and re-seed.
-        adv_perm, _ = Permission.objects.get_or_create(
-            permission="advisor:recommendation:read", tenant=self.public_tenant
-        )
+        adv_perm = get_or_create_test_permission("advisor:recommendation:read")
         Access.objects.create(role=role, permission=adv_perm, tenant=self.public_tenant)
 
         handler2 = SeedingInventoryApiDualWriteHandler(role=role, replicator=InMemoryRelationReplicator(tuples))

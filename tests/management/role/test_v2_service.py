@@ -46,7 +46,7 @@ from migration_tool.in_memory_tuples import (
     subject,
 )
 from tests.identity_request import IdentityRequest
-from tests.v2_util import bootstrap_tenant_for_v2_test
+from tests.v2_util import bootstrap_tenant_for_v2_test, get_or_create_test_permission
 
 from api.models import Tenant
 
@@ -61,9 +61,9 @@ class RoleV2ServiceTests(IdentityRequest):
         self.service = RoleV2Service(tenant=self.tenant)
 
         # Create test permissions - use unique names to avoid collisions with seed_roles()
-        self.permission1 = Permission.objects.create(permission="test_app:resources:read", tenant=self.tenant)
-        self.permission2 = Permission.objects.create(permission="test_app:resources:write", tenant=self.tenant)
-        self.permission3 = Permission.objects.create(permission="test_app:reports:read", tenant=self.tenant)
+        self.permission1 = get_or_create_test_permission("test_app:resources:read")
+        self.permission2 = get_or_create_test_permission("test_app:resources:write")
+        self.permission3 = get_or_create_test_permission("test_app:reports:read")
 
         self.permission1_data = {"application": "test_app", "resource_type": "resources", "operation": "read"}
 
@@ -239,8 +239,8 @@ class RoleV2ServiceTests(IdentityRequest):
             tenant_scope_permissions=["tenant_app:*:*"],
             root_scope_permissions=["root_app:*:*"],
         )
-        Permission.objects.create(permission="tenant_app:res:read", tenant=self.tenant)
-        Permission.objects.create(permission="root_app:res:read", tenant=self.tenant)
+        get_or_create_test_permission("tenant_app:res:read")
+        get_or_create_test_permission("root_app:res:read")
 
         with patch("management.role.v2_service.default_implicit_resource_service", scope_service):
             with self.assertRaises(InvalidRolePermissionsError) as ctx:
@@ -265,15 +265,15 @@ class RoleV2ServiceTests(IdentityRequest):
             default_scope_permissions=["rd_app:default:*"],
         )
 
-        Permission.objects.create(permission="tenant_app:res:read", tenant=self.tenant)
-        Permission.objects.create(permission="root_app:res:read", tenant=self.tenant)
-        Permission.objects.create(permission="default_app:res:read", tenant=self.tenant)
-        Permission.objects.create(permission="rd_app:*:*", tenant=self.tenant)
-        Permission.objects.create(permission="rd_app:res:read", tenant=self.tenant)
-        Permission.objects.create(permission="rd_app:default:read", tenant=self.tenant)
-        Permission.objects.create(permission="tr_app:*:*", tenant=self.tenant)
-        Permission.objects.create(permission="tr_app:root:read", tenant=self.tenant)
-        Permission.objects.create(permission="tr_app:res:read", tenant=self.tenant)
+        get_or_create_test_permission("tenant_app:res:read")
+        get_or_create_test_permission("root_app:res:read")
+        get_or_create_test_permission("default_app:res:read")
+        get_or_create_test_permission("rd_app:*:*")
+        get_or_create_test_permission("rd_app:res:read")
+        get_or_create_test_permission("rd_app:default:read")
+        get_or_create_test_permission("tr_app:*:*")
+        get_or_create_test_permission("tr_app:root:read")
+        get_or_create_test_permission("tr_app:res:read")
 
         tenant_data = {"application": "tenant_app", "resource_type": "res", "operation": "read"}
         root_data = {"application": "root_app", "resource_type": "res", "operation": "read"}
@@ -321,8 +321,8 @@ class RoleV2ServiceTests(IdentityRequest):
             tenant_scope_permissions=["tenant_app:*:*"],
             root_scope_permissions=[],
         )
-        Permission.objects.create(permission="tenant_app:res:read", tenant=self.tenant)
-        Permission.objects.create(permission="tenant_app:res:write", tenant=self.tenant)
+        get_or_create_test_permission("tenant_app:res:read")
+        get_or_create_test_permission("tenant_app:res:write")
 
         with patch("management.role.v2_service.default_implicit_resource_service", scope_service):
             role = self.service.create(
@@ -345,8 +345,8 @@ class RoleV2ServiceTests(IdentityRequest):
             root_scope_permissions=[],
             all_scope_permissions=["rbac:role_binding:*"],
         )
-        Permission.objects.create(permission="rbac:group:read", tenant=self.tenant)
-        Permission.objects.create(permission="rbac:role_binding:read", tenant=self.tenant)
+        get_or_create_test_permission("rbac:group:read")
+        get_or_create_test_permission("rbac:role_binding:read")
 
         with patch("management.role.v2_service.default_implicit_resource_service", scope_service):
             role = self.service.create(
@@ -373,8 +373,8 @@ class RoleV2ServiceTests(IdentityRequest):
             root_scope_permissions=[],
             all_scope_permissions=["rbac:role_binding:*"],
         )
-        Permission.objects.create(permission="rbac:role_binding:read", tenant=self.tenant)
-        Permission.objects.create(permission="rbac:role_binding:write", tenant=self.tenant)
+        get_or_create_test_permission("rbac:role_binding:read")
+        get_or_create_test_permission("rbac:role_binding:write")
 
         with patch("management.role.v2_service.default_implicit_resource_service", scope_service):
             role = self.service.create(
@@ -401,9 +401,9 @@ class RoleV2ServiceTests(IdentityRequest):
             root_scope_permissions=["root_app:*:*"],
             all_scope_permissions=["allapp:*:*"],
         )
-        Permission.objects.create(permission="tenant_app:res:read", tenant=self.tenant)
-        Permission.objects.create(permission="root_app:res:read", tenant=self.tenant)
-        Permission.objects.create(permission="allapp:res:read", tenant=self.tenant)
+        get_or_create_test_permission("tenant_app:res:read")
+        get_or_create_test_permission("root_app:res:read")
+        get_or_create_test_permission("allapp:res:read")
 
         with patch("management.role.v2_service.default_implicit_resource_service", scope_service):
             with self.assertRaises(InvalidRolePermissionsError) as ctx:
@@ -450,8 +450,8 @@ class RoleV2ServiceTests(IdentityRequest):
     def test_create_role_replicates_permission_tuples(self):
         """Test that creating a role replicates permission tuples to SpiceDB."""
         # Create test permissions for this test
-        Permission.objects.create(permission="test_app:test_resource:read", tenant=self.tenant)
-        Permission.objects.create(permission="test_app:test_resource:write", tenant=self.tenant)
+        get_or_create_test_permission("test_app:test_resource:read")
+        get_or_create_test_permission("test_app:test_resource:write")
 
         # Set up in-memory replicator (stub, not mock!)
         tuples = InMemoryTuples()
@@ -901,8 +901,8 @@ class RoleV2ServiceListTests(IdentityRequest):
         self.service = RoleV2Service(tenant=self.tenant)
 
         # Create test permissions - use unique names to avoid collisions with seed_roles()
-        self.permission1 = Permission.objects.create(permission="test_app:resources:read", tenant=self.tenant)
-        self.permission2 = Permission.objects.create(permission="test_app:resources:write", tenant=self.tenant)
+        self.permission1 = get_or_create_test_permission("test_app:resources:read")
+        self.permission2 = get_or_create_test_permission("test_app:resources:write")
 
         # Create test roles
         self.role1 = RoleV2.objects.create(name="role_one", description="First role", tenant=self.tenant)
@@ -1123,9 +1123,9 @@ class RoleV2ServiceListResourceTypeTests(IdentityRequest):
         self._cache_patcher = patch("management.role.v2_util.permission_scope_cache", test_cache)
         self._cache_patcher.start()
 
-        self.default_perm = Permission.objects.create(permission="default_app:resource:read", tenant=self.tenant)
-        self.root_perm = Permission.objects.create(permission="root_app:resource:read", tenant=self.tenant)
-        self.tenant_perm = Permission.objects.create(permission="tenant_app:resource:read", tenant=self.tenant)
+        self.default_perm = get_or_create_test_permission("default_app:resource:read")
+        self.root_perm = get_or_create_test_permission("root_app:resource:read")
+        self.tenant_perm = get_or_create_test_permission("tenant_app:resource:read")
 
         self.default_role = RoleV2.objects.create(
             name="default_role", description="Default scoped", tenant=self.tenant
@@ -1242,10 +1242,10 @@ class RoleV2ServiceListAllScopeTests(IdentityRequest):
         test_cache = PermissionScopeCache(scope_service)
         self.enterContext(patch("management.role.v2_util.permission_scope_cache", test_cache))
 
-        self.default_perm = Permission.objects.create(permission="default_app:resource:read", tenant=self.tenant)
-        self.root_perm = Permission.objects.create(permission="root_app:resource:read", tenant=self.tenant)
-        self.tenant_perm = Permission.objects.create(permission="tenant_app:resource:read", tenant=self.tenant)
-        self.all_perm = Permission.objects.create(permission="all_app:resource:read", tenant=self.tenant)
+        self.default_perm = get_or_create_test_permission("default_app:resource:read")
+        self.root_perm = get_or_create_test_permission("root_app:resource:read")
+        self.tenant_perm = get_or_create_test_permission("tenant_app:resource:read")
+        self.all_perm = get_or_create_test_permission("all_app:resource:read")
 
         self.default_role = RoleV2.objects.create(
             name="default_role", description="Default scoped", tenant=self.tenant
@@ -1384,12 +1384,10 @@ class RoleV2ServiceListExplicitDefaultScopeTests(IdentityRequest):
         self._cache_patcher = patch("management.role.v2_util.permission_scope_cache", test_cache)
         self._cache_patcher.start()
 
-        self.ws_granular_perm = Permission.objects.create(permission="granular_app:resource:read", tenant=self.tenant)
-        self.explicit_default_perm = Permission.objects.create(
-            permission="explicit_app:resource:read", tenant=self.tenant
-        )
-        self.root_perm = Permission.objects.create(permission="root_app:resource:read", tenant=self.tenant)
-        self.tenant_perm = Permission.objects.create(permission="tenant_app:resource:read", tenant=self.tenant)
+        self.ws_granular_perm = get_or_create_test_permission("granular_app:resource:read")
+        self.explicit_default_perm = get_or_create_test_permission("explicit_app:resource:read")
+        self.root_perm = get_or_create_test_permission("root_app:resource:read")
+        self.tenant_perm = get_or_create_test_permission("tenant_app:resource:read")
 
         self.ws_granular_role = RoleV2.objects.create(
             name="ws_granular_role", description="Workspace-granular (fallback DEFAULT)", tenant=self.tenant

@@ -61,7 +61,7 @@ from migration_tool.utils import create_relationship
 from tests.identity_request import IdentityRequest
 from tests.management.role.test_dual_write import DualWriteTestCase
 from tests.util import assert_v1_v2_tuples_fully_consistent
-from tests.v2_util import bootstrap_tenant_for_v2_test, seed_v2_role_from_v1
+from tests.v2_util import bootstrap_tenant_for_v2_test, get_or_create_test_permission, seed_v2_role_from_v1
 
 from api.cross_access.inventory_api_dual_write_cross_access_handler import InventoryApiDualWriteCrossAccessHandler
 from api.cross_access.model import CrossAccountRequest
@@ -95,7 +95,7 @@ class ReplicateMissingBindingTuplesTest(TestCase):
 
         # Create a system role
         role = Role.objects.create(name="Test Role", system=True, tenant=self.public_tenant)
-        perm = Permission.objects.create(permission="test:resource:read", tenant=self.public_tenant)
+        perm = get_or_create_test_permission("test:resource:read")
         Access.objects.create(role=role, permission=perm, tenant=self.public_tenant)
 
         seed_v2_role_from_v1(role)
@@ -191,7 +191,7 @@ class ReplicateMissingBindingTuplesTest(TestCase):
 
         # Create a system role
         role = Role.objects.create(name="Test Role Idempotent", system=True, tenant=self.public_tenant)
-        perm = Permission.objects.create(permission="test:idempotent:read", tenant=self.public_tenant)
+        perm = get_or_create_test_permission("test:idempotent:read")
         Access.objects.create(role=role, permission=perm, tenant=self.public_tenant)
         seed_v2_role_from_v1(role)
 
@@ -333,7 +333,7 @@ class ReplicateMissingBindingTuplesTest(TestCase):
         group = Group.objects.create(name="a group", tenant=self.tenant)
 
         role = Role.objects.create(name="test role", system=True, tenant=self.public_tenant)
-        perm = Permission.objects.create(permission="app:resource:verb", tenant=self.public_tenant)
+        perm = get_or_create_test_permission("app:resource:verb")
         Access.objects.create(role=role, permission=perm, tenant=self.public_tenant)
 
         seed_v2_role_from_v1(role)
@@ -437,23 +437,11 @@ class CleanInvalidResourceDefinitionsTest(TestCase):
         role = Role.objects.create(name="Test Role Mixed Operations", system=False, tenant=self.tenant)
 
         # Permission 1: operation='in' (list value)
-        perm_in = Permission.objects.create(
-            permission="inventory:groups:read",
-            application="inventory",
-            resource_type="groups",
-            verb="read",
-            tenant=self.tenant,
-        )
+        perm_in = get_or_create_test_permission("inventory:groups:read")
         access_in = Access.objects.create(role=role, permission=perm_in, tenant=self.tenant)
 
         # Permission 2: operation='equal' (string value)
-        perm_equal = Permission.objects.create(
-            permission="inventory:groups:write",
-            application="inventory",
-            resource_type="groups",
-            verb="write",
-            tenant=self.tenant,
-        )
+        perm_equal = get_or_create_test_permission("inventory:groups:write")
         access_equal = Access.objects.create(role=role, permission=perm_equal, tenant=self.tenant)
 
         # Create RD with operation='in' and ONLY invalid workspace IDs (list)
@@ -516,13 +504,7 @@ class CleanInvalidResourceDefinitionsTest(TestCase):
         # Create a custom role
         role = Role.objects.create(name="Test Role Ungrouped", system=False, tenant=self.tenant)
 
-        perm = Permission.objects.create(
-            permission="inventory:groups:read",
-            application="inventory",
-            resource_type="groups",
-            verb="read",
-            tenant=self.tenant,
-        )
+        perm = get_or_create_test_permission("inventory:groups:read")
         access = Access.objects.create(role=role, permission=perm, tenant=self.tenant)
 
         # Create a valid workspace (use STANDARD type to avoid unique constraint)
@@ -572,13 +554,7 @@ class CleanInvalidResourceDefinitionsTest(TestCase):
         # Create a custom role
         role = Role.objects.create(name="Test Role Only Ungrouped", system=False, tenant=self.tenant)
 
-        perm = Permission.objects.create(
-            permission="inventory:groups:read",
-            application="inventory",
-            resource_type="groups",
-            verb="read",
-            tenant=self.tenant,
-        )
+        perm = get_or_create_test_permission("inventory:groups:read")
         access = Access.objects.create(role=role, permission=perm, tenant=self.tenant)
 
         # Create RD with only None and invalid UUIDs
@@ -626,13 +602,7 @@ class CleanInvalidResourceDefinitionsTest(TestCase):
         # Create a custom role
         role = Role.objects.create(name="Test Role Equal None", system=False, tenant=self.tenant)
 
-        perm = Permission.objects.create(
-            permission="inventory:groups:read",
-            application="inventory",
-            resource_type="groups",
-            verb="read",
-            tenant=self.tenant,
-        )
+        perm = get_or_create_test_permission("inventory:groups:read")
         access = Access.objects.create(role=role, permission=perm, tenant=self.tenant)
 
         # Create RD with operation='equal' and value=None (ungrouped workspace)
@@ -662,13 +632,7 @@ class CleanInvalidResourceDefinitionsTest(TestCase):
     def test_clean_fixes_int_id(self):
         role = Role.objects.create(name="Test Role Equal None", system=False, tenant=self.tenant)
 
-        perm = Permission.objects.create(
-            permission="inventory:groups:read",
-            application="inventory",
-            resource_type="groups",
-            verb="read",
-            tenant=self.tenant,
-        )
+        perm = get_or_create_test_permission("inventory:groups:read")
         access = Access.objects.create(role=role, permission=perm, tenant=self.tenant)
 
         # Create RD with operation='equal' and value=None (ungrouped workspace)
@@ -699,13 +663,7 @@ class CleanInvalidResourceDefinitionsTest(TestCase):
         # Create a custom role
         role = Role.objects.create(name="Test Role Dry Run", system=False, tenant=self.tenant)
 
-        perm = Permission.objects.create(
-            permission="inventory:groups:read",
-            application="inventory",
-            resource_type="groups",
-            verb="read",
-            tenant=self.tenant,
-        )
+        perm = get_or_create_test_permission("inventory:groups:read")
         access = Access.objects.create(role=role, permission=perm, tenant=self.tenant)
 
         # Create RD with invalid workspace IDs
@@ -759,13 +717,7 @@ class CleanInvalidResourceDefinitionsTest(TestCase):
     def test_ignore_v2_tenant(self):
         role = Role.objects.create(name="Test Role Equal None", system=False, tenant=self.tenant)
 
-        perm = Permission.objects.create(
-            permission="inventory:groups:read",
-            application="inventory",
-            resource_type="groups",
-            verb="read",
-            tenant=self.tenant,
-        )
+        perm = get_or_create_test_permission("inventory:groups:read")
         access = Access.objects.create(role=role, permission=perm, tenant=self.tenant)
 
         # Create RD with operation='equal' and value=None (ungrouped workspace)

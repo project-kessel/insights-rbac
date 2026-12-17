@@ -46,6 +46,14 @@ def seed_v2_role_from_v1(role: Role) -> SeededRoleV2:
     return v2_role
 
 
+def get_or_create_test_permission(permission: str) -> Permission:
+    permission, _ = Permission.objects.get_or_create(
+        permission=permission, tenant=Tenant.objects.get(tenant_name="public")
+    )
+
+    return permission
+
+
 def make_read_tuples_mock(tuples: InMemoryTuples) -> Callable[[str, str, str, str, str], list[dict]]:
     """Get a function with the signature of (read/iterate)_tuples_from_kessel that reads from an InMemoryTuples."""
 

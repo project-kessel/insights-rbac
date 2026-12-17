@@ -32,6 +32,7 @@ from management.permission.scope_service import (
 
 from api.models import Tenant
 from .test_model import INVALID_PERMISSIONS_V1
+from ...v2_util import get_or_create_test_permission
 
 DEFAULT_APPS = [
     "advisor",
@@ -497,20 +498,9 @@ class RoleTests(TestCase):
             system=True,
         )
 
-        self.default_permission = Permission.objects.create(
-            tenant=self.public_tenant,
-            permission="default:resource:verb",
-        )
-
-        self.root_permission = Permission.objects.create(
-            tenant=self.public_tenant,
-            permission="root:resource:verb",
-        )
-
-        self.tenant_permission = Permission.objects.create(
-            tenant=self.public_tenant,
-            permission="tenant:resource:verb",
-        )
+        self.default_permission = get_or_create_test_permission("default:resource:verb")
+        self.root_permission = get_or_create_test_permission("root:resource:verb")
+        self.tenant_permission = get_or_create_test_permission("tenant:resource:verb")
 
     def _assert_role_scopes(self, scopes: Iterable[Scope]):
         self.assertCountEqual(scopes, self.service.binding_scopes_for_role(self.role))
@@ -630,8 +620,8 @@ class PermissionScopeCacheExplicitDefaultTest(TestCase):
 
     def test_explicit_default_ids_with_default_scope_permissions(self):
         """Permissions matching DEFAULT_SCOPE_PERMISSIONS should be in explicit_default_ids."""
-        perm_rb = Permission.objects.create(permission="rbac:role_binding:read", tenant=self.public_tenant)
-        perm_ws = Permission.objects.create(permission="other:resource:read", tenant=self.public_tenant)
+        perm_rb = get_or_create_test_permission("rbac:role_binding:read")
+        perm_ws = get_or_create_test_permission("other:resource:read")
 
         service = ImplicitResourceService(
             root_scope_permissions=[],
@@ -645,7 +635,7 @@ class PermissionScopeCacheExplicitDefaultTest(TestCase):
 
     def test_explicit_default_ids_empty_when_no_default_scope_permissions(self):
         """With no default_scope_permissions, explicit_default_ids should be empty."""
-        Permission.objects.create(permission="app:resource:read", tenant=self.public_tenant)
+        get_or_create_test_permission("app:resource:read")
 
         service = ImplicitResourceService(
             root_scope_permissions=[],
@@ -657,8 +647,8 @@ class PermissionScopeCacheExplicitDefaultTest(TestCase):
 
     def test_explicit_default_ids_excludes_root_and_tenant(self):
         """ROOT and TENANT permissions should not appear in explicit_default_ids."""
-        root_perm = Permission.objects.create(permission="root_app:resource:read", tenant=self.public_tenant)
-        tenant_perm = Permission.objects.create(permission="tenant_app:resource:read", tenant=self.public_tenant)
+        root_perm = get_or_create_test_permission("root_app:resource:read")
+        tenant_perm = get_or_create_test_permission("tenant_app:resource:read")
 
         service = ImplicitResourceService(
             root_scope_permissions=["root_app:*:*"],
@@ -671,7 +661,7 @@ class PermissionScopeCacheExplicitDefaultTest(TestCase):
 
     def test_invalidate_clears_explicit_default_ids(self):
         """invalidate() should clear explicit_default_ids so they are rebuilt on next access."""
-        Permission.objects.create(permission="rbac:role_binding:read", tenant=self.public_tenant)
+        get_or_create_test_permission("rbac:role_binding:read")
 
         service = ImplicitResourceService(
             root_scope_permissions=[],
