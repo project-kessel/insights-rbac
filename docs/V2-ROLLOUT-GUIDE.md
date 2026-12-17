@@ -72,6 +72,12 @@ intentionally replaces the USER default bindings. A scoped run can succeed with 
 org is unknown or has yet to opt in. Check `tenants_processed` against the intended scope. See
 [default bindings](role_bindings.md#default-role-bindings).
 
+After deploying strict opt-in, wait until **all old replicas have drained**, then run the unfiltered
+backfill again. An old replica can opt a tenant in without all required bindings after an earlier
+backfill, and repeating opt-in does not repair an existing opt-in. Check the final summary for empty
+`failed_orgs` and `incomplete_orgs` and `aborted: false`; fix any failures or incomplete tenants and
+rerun before relying on stored default bindings.
+
 Eligible V1 dual-write paths update `BindingMapping`, synchronize corresponding migrated V2
 `RoleBinding` subjects, and enqueue relationship replication via the outbox. This is not a hook on
 every mapping save, nor a promise of reverse V2-to-V1 synchronization. DB commit and downstream
