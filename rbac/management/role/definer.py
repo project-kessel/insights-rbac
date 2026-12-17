@@ -368,6 +368,7 @@ def seed_permissions():
         if os.path.isfile(os.path.join(permission_directory, f)) and f.endswith(".json")
     ]
     current_permission_ids = set()
+    seeding_failed = False
 
     for permission_file_name in permission_files:
         permission_file_path = os.path.join(permission_directory, permission_file_name)
@@ -407,9 +408,16 @@ def seed_permissions():
                                 ).exclude(id=permission.id)
                                 permission.permissions.add(*required_permissions)
                 except Exception as e:
+                    seeding_failed = True
+
                     logger.error(
                         f"Failed to update or create permissions for: " f"{app_name}:{resource} with error: {e}"
                     )
+
+    if seeding_failed:
+        logger.warning("Permissions cannot be removed due to prior errors.")
+        return
+
     # Find perms in DB but not in config
     perms_to_delete = Permission.objects.exclude(id__in=current_permission_ids)
     logger.info(
