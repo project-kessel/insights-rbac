@@ -28,7 +28,7 @@ from management.group.model import Group
 from management.inventory_replicator.inventory_replicator import InventoryReplicator
 from management.inventory_replicator.outbox_replicator import OutboxReplicator
 from management.permission.scope_service import (
-    ImplicitResourceService,
+    VersionedImplicitResourceService,
     default_implicit_resource_service,
 )
 from management.role.model import Role, RoleScopeState
@@ -58,7 +58,7 @@ class _CheckResult:
 
 def _check_migration(
     role: Role,
-    resource_service: ImplicitResourceService,
+    resource_service: VersionedImplicitResourceService,
     expected_version: Optional[int],
 ) -> _CheckResult:
     """
@@ -77,6 +77,8 @@ def _check_migration(
 
     if not role.system:
         raise AssertionError(f"System role became a non-system role: {role.name!r}")
+
+    resource_service.acquire_db_lock()
 
     scope_state: RoleScopeState | None = RoleScopeState.objects.filter(role=role).first()
     expected_scopes = resource_service.binding_scopes_for_role(role)
@@ -124,7 +126,7 @@ class _MigrateContext:
 
     role: Role
     replicator: InventoryReplicator
-    resource_service: ImplicitResourceService
+    resource_service: VersionedImplicitResourceService
     expected_state_version: int
 
     def __post_init__(self):

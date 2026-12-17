@@ -26,8 +26,8 @@ from feature_flags import FEATURE_FLAGS
 from management.models import BindingMapping, Workspace
 from management.permission.model import Permission
 from management.permission.scope_service import (
+    ImplicitResourceService,
     Scope,
-    default_implicit_resource_service,
 )
 from management.role.model import Role
 from management.role.v2_model import CustomRoleV2, RoleV2
@@ -162,6 +162,7 @@ def v1_role_to_v2_bindings(
     resource_for_scope: ScopeBoundResourceResolver,
     existing_role_bindings: Iterable[BindingMapping],
     existing_v2_roles: Iterable[CustomRoleV2],
+    resource_service: ImplicitResourceService,
 ) -> MigrateCustomRoleResult:
     """Convert a V1 role to a set of V2 role bindings.
 
@@ -186,7 +187,8 @@ def v1_role_to_v2_bindings(
     perm_groupings: _PermissionGroupings = {}
 
     accesses = list(v1_role.access.all())
-    scopes_by_permission = default_implicit_resource_service.all_scopes_for_permissions(
+
+    scopes_by_permission = resource_service.all_scopes_for_permissions(
         [access.permission.permission for access in accesses]
     )
 

@@ -33,9 +33,9 @@ from management.inventory_replicator.inventory_replicator import (
 from management.models import Workspace
 from management.permission.scope_service import (
     CONCRETE_SCOPES,
-    ImplicitResourceService,
     Scope,
     TenantScopeResources,
+    VersionedImplicitResourceService,
     implicit_resource_service_or_default,
 )
 from management.principal.model import Principal
@@ -70,7 +70,7 @@ class InventoryApiDualWriteCrossAccessHandler(InventoryApiDualWriteSubjectHandle
         cross_account_request: CrossAccountRequest,
         event_type: ReplicationEventType,
         replicator: Optional[InventoryReplicator] = None,
-        resource_service: Optional[ImplicitResourceService] = None,
+        resource_service: Optional[VersionedImplicitResourceService] = None,
     ):
         """Initialize InventoryApiDualWriteCrossAccessHandler."""
         if not self.replication_enabled():
@@ -160,6 +160,8 @@ class InventoryApiDualWriteCrossAccessHandler(InventoryApiDualWriteSubjectHandle
 
     def _add_car_roles_v1(self, roles: Iterable[Role]):
         self._expect_v1_tenant()
+        self._resource_service.acquire_db_lock()
+
         roles = self._with_system_roles_for_share(roles)
 
         def add_principal_to_binding(mapping: BindingMapping):
@@ -185,6 +187,8 @@ class InventoryApiDualWriteCrossAccessHandler(InventoryApiDualWriteSubjectHandle
 
     @atomic
     def _add_car_roles_v2(self, roles: set[Role]):
+        self._resource_service.acquire_db_lock()
+
         service = self._role_binding_service()
 
         scope_resources = TenantScopeResources.for_tenant(self.tenant)

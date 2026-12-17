@@ -24,7 +24,7 @@ from uuid import UUID, uuid4
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from management.models import Group, Permission, Policy, Principal, Role
-from management.permission.scope_service import ConfiguredImplicitResourceService
+from management.permission.scope_service import DatabaseImplicitResourceService
 from management.role.definer import _seed_v2_role_from_v1
 from management.role.model import ExtRoleRelation, ExtTenant
 from management.role.v2_model import RoleV2
@@ -32,7 +32,7 @@ from management.role_binding.model import RoleBinding, RoleBindingGroup
 from management.tenant_mapping.model import TenantMapping
 from rest_framework.test import APIClient
 from tests.identity_request import IdentityRequest
-from tests.v2_util import get_or_create_test_permission
+from tests.v2_util import get_or_create_test_permission, override_scopes
 
 from api.models import Tenant
 
@@ -145,6 +145,7 @@ class OCMV2RolesTests(IdentityRequest):
         self.assertEqual(row["external_role_id"], "ClusterOwner")
         self.assertEqual(row["external_tenant"], "ocm")
 
+    @override_scopes.all_default()
     def test_ocm_seed_names_survive_real_seeding(self):
         """Exercise the repository's OCM seed definitions and the actual V2 seeder."""
         definitions = (
@@ -159,13 +160,14 @@ class OCMV2RolesTests(IdentityRequest):
                     definition["description"],
                     self.public,
                     {},
-                    ConfiguredImplicitResourceService([], []),
+                    DatabaseImplicitResourceService(),
                 )
                 self.bind(role)
                 response = self.get_roles(query="?role_name=" + definition["name"])
                 self.assertEqual(response.status_code, 200)
                 self.assertEqual(response.data["data"][0]["name"], v1.name)
 
+    @override_scopes.all_default()
     def test_seeded_legacy_names_with_different_display_names(self):
         """Preserve OCM names through real seeding, filtering and name ordering."""
         self.group.role_binding_entries.all().delete()
@@ -177,7 +179,7 @@ class OCMV2RolesTests(IdentityRequest):
         for name, display_name in names:
             v1 = Role.objects.create(name=name, display_name=display_name, tenant=self.public, system=True)
             role = _seed_v2_role_from_v1(
-                v1, display_name, "OCM role", self.public, {}, ConfiguredImplicitResourceService([], [])
+                v1, display_name, "OCM role", self.public, {}, DatabaseImplicitResourceService()
             )
             self.bind(role)
             response = self.get_roles(query="?role_name=" + name)

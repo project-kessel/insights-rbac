@@ -234,6 +234,14 @@ class VersionedImplicitResourceService(ImplicitResourceService, abc.ABC):
         throws if this is not possible).
         """
 
+    def acquire_db_lock(self):
+        """
+        Lock all relevant state so that it cannot be changed for the remainder of the database transaction.
+
+        See latest_version.
+        """
+        self.latest_version(db_lock=True)
+
 
 class ConfiguredImplicitResourceService(ImplicitResourceService):
     """Classifies permissions based on their scope as provided at construction."""
@@ -505,7 +513,9 @@ def resolve_workspace_scope(resource_id: str, tenant: Tenant) -> tuple[Scope, bo
     return Scope.DEFAULT, ws_type == Workspace.Types.STANDARD
 
 
-def implicit_resource_service_or_default(service: ImplicitResourceService | None) -> ImplicitResourceService:
+def implicit_resource_service_or_default[T: ImplicitResourceService](  # noqa: D103
+    service: T | None,
+) -> T | VersionedImplicitResourceService:
     """Return the provided ImplicitResourceServe if not None, otherwise the default ImplicitResourceService."""
     if service is None:
         return default_implicit_resource_service

@@ -235,17 +235,12 @@ class RoleV2ServiceTests(IdentityRequest):
 
     def test_create_role_with_mixed_scope_permissions_raises_error(self):
         """Creating a role with permissions from different scopes is rejected."""
-        from management.permission.scope_service import ImplicitResourceService
         from management.role.v2_exceptions import InvalidRolePermissionsError
 
-        scope_service = ConfiguredImplicitResourceService(
-            tenant_scope_permissions=["tenant_app:*:*"],
-            root_scope_permissions=["root_app:*:*"],
-        )
         get_or_create_test_permission("tenant_app:res:read")
         get_or_create_test_permission("root_app:res:read")
 
-        with patch("management.role.v2_service.default_implicit_resource_service", scope_service):
+        with override_scopes(root="root_app:*:*", tenant="tenant_app:*:*"):
             with self.assertRaises(InvalidRolePermissionsError) as ctx:
                 self.service.create(
                     name="Mixed Scope Role",
@@ -262,12 +257,6 @@ class RoleV2ServiceTests(IdentityRequest):
             self.assertIn("root_app:res:read", msg)
 
     def test_create_role_with_overlapping_wildcards(self):
-        scope_service = ConfiguredImplicitResourceService(
-            tenant_scope_permissions=["tenant_app:*:*", "tr_app:*:*"],
-            root_scope_permissions=["root_app:*:*", "rd_app:*:*", "tr_app:root:*"],
-            default_scope_permissions=["rd_app:default:*"],
-        )
-
         get_or_create_test_permission("tenant_app:res:read")
         get_or_create_test_permission("root_app:res:read")
         get_or_create_test_permission("default_app:res:read")
@@ -288,7 +277,11 @@ class RoleV2ServiceTests(IdentityRequest):
         rd_default_data = {"application": "rd_app", "resource_type": "default", "operation": "read"}
         rd_wildcard_data = {"application": "rd_app", "resource_type": "*", "operation": "*"}
 
-        with patch("management.role.v2_service.default_implicit_resource_service", scope_service):
+        with override_scopes(
+            tenant="tenant_app:*:*,tr_app:*:*",
+            root="root_app:*:*,rd_app:*:*,tr_app:root:*",
+            default="rd_app:default:*",
+        ):
             for permissions in [
                 [tenant_data, tr_tenant_data],
                 [tenant_data, tr_tenant_data, tr_wildcard_data],
@@ -318,16 +311,10 @@ class RoleV2ServiceTests(IdentityRequest):
 
     def test_create_role_with_same_scope_permissions_succeeds(self):
         """Creating a role where all permissions share the same scope succeeds."""
-        from management.permission.scope_service import ImplicitResourceService
-
-        scope_service = ConfiguredImplicitResourceService(
-            tenant_scope_permissions=["tenant_app:*:*"],
-            root_scope_permissions=[],
-        )
         get_or_create_test_permission("tenant_app:res:read")
         get_or_create_test_permission("tenant_app:res:write")
 
-        with patch("management.role.v2_service.default_implicit_resource_service", scope_service):
+        with override_scopes(tenant="tenant_app:*:*"):
             role = self.service.create(
                 name="Same Scope Role",
                 description="Should pass",
@@ -341,17 +328,10 @@ class RoleV2ServiceTests(IdentityRequest):
 
     def test_create_role_with_all_scope_and_concrete_scope_succeeds(self):
         """ALL-scoped permissions can coexist with one concrete scope in a role."""
-        from management.permission.scope_service import ImplicitResourceService
-
-        scope_service = ConfiguredImplicitResourceService(
-            tenant_scope_permissions=["rbac:*:*"],
-            root_scope_permissions=[],
-            all_scope_permissions=["rbac:role_binding:*"],
-        )
         get_or_create_test_permission("rbac:group:read")
         get_or_create_test_permission("rbac:role_binding:read")
 
-        with patch("management.role.v2_service.default_implicit_resource_service", scope_service):
+        with override_scopes(tenant="rbac:*:*", all="rbac:role_binding:*"):
             role = self.service.create(
                 name="ALL Plus Tenant Role",
                 description="Should pass",
@@ -369,17 +349,10 @@ class RoleV2ServiceTests(IdentityRequest):
 
     def test_create_role_with_all_scope_only_succeeds(self):
         """A role with only ALL-scoped permissions succeeds (single scope)."""
-        from management.permission.scope_service import ImplicitResourceService
-
-        scope_service = ConfiguredImplicitResourceService(
-            tenant_scope_permissions=[],
-            root_scope_permissions=[],
-            all_scope_permissions=["rbac:role_binding:*"],
-        )
         get_or_create_test_permission("rbac:role_binding:read")
         get_or_create_test_permission("rbac:role_binding:write")
 
-        with patch("management.role.v2_service.default_implicit_resource_service", scope_service):
+        with override_scopes(all="rbac:role_binding:*"):
             role = self.service.create(
                 name="ALL Only Role",
                 description="Should pass",
@@ -397,18 +370,11 @@ class RoleV2ServiceTests(IdentityRequest):
 
     def test_create_role_with_all_scope_two_concrete_scopes_fails(self):
         """ALL-scoped permissions don't mask conflicts between two concrete scopes."""
-        from management.permission.scope_service import ImplicitResourceService
-
-        scope_service = ConfiguredImplicitResourceService(
-            tenant_scope_permissions=["tenant_app:*:*"],
-            root_scope_permissions=["root_app:*:*"],
-            all_scope_permissions=["allapp:*:*"],
-        )
         get_or_create_test_permission("tenant_app:res:read")
         get_or_create_test_permission("root_app:res:read")
-        get_or_create_test_permission("allapp:res:read")
+        get_or_create_test_permission("all_app:res:read")
 
-        with patch("management.role.v2_service.default_implicit_resource_service", scope_service):
+        with override_scopes(tenant="tenant_app:*:*", root="root_app:*:*", all="all_app:*:*"):
             with self.assertRaises(InvalidRolePermissionsError) as ctx:
                 self.service.create(
                     name="ALL Plus Two Concrete",
@@ -416,7 +382,7 @@ class RoleV2ServiceTests(IdentityRequest):
                     permission_data=[
                         {"application": "tenant_app", "resource_type": "res", "operation": "read"},
                         {"application": "root_app", "resource_type": "res", "operation": "read"},
-                        {"application": "allapp", "resource_type": "res", "operation": "read"},
+                        {"application": "all_app", "resource_type": "res", "operation": "read"},
                     ],
                     tenant=self.tenant,
                 )

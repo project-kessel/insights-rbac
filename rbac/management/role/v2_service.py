@@ -97,6 +97,8 @@ class RoleV2Service:
         """Initialize the service."""
         self.tenant = tenant
         self.permission_service = PermissionService()
+        self._resource_service = default_implicit_resource_service
+
         if settings.REPLICATION_TO_RELATION_ENABLED:
             self._replicator = replicator if replicator is not None else OutboxReplicator()
         else:
@@ -132,7 +134,9 @@ class RoleV2Service:
                     + ", ".join(bad_apps)
                 )
 
-        raw_scopes_by_permission = default_implicit_resource_service.all_scopes_for_permissions(
+        self._resource_service.acquire_db_lock()
+
+        raw_scopes_by_permission = self._resource_service.all_scopes_for_permissions(
             [p.permission for p in permissions]
         ).items()
 

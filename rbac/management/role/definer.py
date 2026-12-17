@@ -44,6 +44,7 @@ from management.permission.scope_service import (
     ConfiguredImplicitResourceService,
     ImplicitResourceService,
     Scope,
+    VersionedImplicitResourceService,
     default_implicit_resource_service,
 )
 from management.role.inventory_api_dual_write_handler import (
@@ -113,7 +114,9 @@ class _SeedRolesConfig:
 # We do each operation in a SERIALIZABLE transaction so that other SERIALIZABLE transactions can have a consistent view
 # of what system roles exist. Retry on serialization failures since concurrent seeding can conflict.
 @atomic_with_retry(retries=3)
-def _make_role(data, config: _SeedRolesConfig, platform_roles, resource_service) -> Role:
+def _make_role(
+    data, config: _SeedRolesConfig, platform_roles, resource_service: VersionedImplicitResourceService
+) -> Role:
     """Create the role object in the database."""
     public_tenant = Tenant.objects.get(tenant_name="public")
     name = data.get("name")
@@ -143,6 +146,9 @@ def _make_role(data, config: _SeedRolesConfig, platform_roles, resource_service)
     updated = False
 
     dual_write_handler = SeedingInventoryApiDualWriteHandler(role)
+
+    resource_service.acquire_db_lock()
+
     if created:
         if role.display_name != display_name:
             role.display_name = display_name
@@ -563,6 +569,7 @@ def _seed_v2_role_from_v1(v1_role, display_name, description, public_tenant, pla
             v2_role.permissions.set(v1_permissions)
             logger.info("Added %d permissions to V2 role %s.", len(v1_permissions), display_name)
 
+        resource_service.acquire_db_lock()
         binding_scopes = resource_service.binding_scopes_for_role(v1_role)
 
         # Clear parents first since scope may have changed since previous seeding
@@ -580,7 +587,7 @@ def _seed_v2_role_from_v1(v1_role, display_name, description, public_tenant, pla
                 admin_platform_role.children.add(v2_role)
                 logger.info("Added %s as child of admin platform role %s", display_name, admin_platform_role.name)
 
-        existing_scope_state: RoleScopeState = RoleScopeState.objects.filter(role=v1_role).first()
+        existing_scope_state: RoleScopeState | None = RoleScopeState.objects.filter(role=v1_role).first()
 
         # By updating the RoleScopeState in the same transaction as which we update the role, we ensure that we can
         # correctly detect *all* changes to the role's scopes (including those caused by settings changes rather than
