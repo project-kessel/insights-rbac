@@ -407,10 +407,63 @@ def update_permission_scope_state(
     return True
 
 
-def seed_permissions():
-    """Update or create defined permissions."""
+@atomic_with_retry(retries=10)
+def _seed_resource_permissions(
+    app_name: str, resource: str, operation_objects: list[str | dict[str, str]]
+) -> set[int]:
+    new_scope_version = GlobalScopeState.get_latest_version(for_update=True) + 1
+    resource_service = ConfiguredImplicitResourceService.from_settings()
     public_tenant = Tenant.objects.get(tenant_name="public")
 
+    result_ids = set[int]()
+    any_scope_updated = False
+
+    for operation_object in operation_objects:
+        # There are some old configs, e.g., cost-management still stay in CI
+        if not isinstance(operation_object, str):
+            permission_description = operation_object.get("description", "")
+            operation = operation_object.get("verb")
+            permission, created = Permission.objects.update_or_create(
+                permission=f"{app_name}:{resource}:{operation}",
+                defaults={"description": permission_description},
+                tenant=public_tenant,
+            )
+        else:
+            permission, created = Permission.objects.update_or_create(
+                permission=f"{app_name}:{resource}:{operation_object}", tenant=public_tenant
+            )
+        if created:
+            logger.info(f"Created permission {permission.permission}.")
+
+        result_ids.add(permission.id)
+
+        if update_permission_scope_state(
+            permission=permission,
+            new_scope_version=new_scope_version,
+            resource_service=resource_service,
+        ):
+            any_scope_updated = True
+
+    if any_scope_updated:
+        GlobalScopeState.set_latest_version(new_scope_version)
+
+    # need to iterate over the objects with requirements AFTER all perms are created
+    operation_objects_with_requires = [obj for obj in operation_objects if "requires" in obj]
+    for operation_object in operation_objects_with_requires:
+        if not isinstance(operation_object, str):
+            required_verbs = operation_object.get("requires")
+            verb = operation_object.get("verb")
+            permission = Permission.objects.get(permission=f"{app_name}:{resource}:{verb}")
+            required_permissions = Permission.objects.filter(
+                application=app_name, resource_type=resource, verb__in=required_verbs
+            ).exclude(id=permission.id)
+            permission.permissions.add(*required_permissions)
+
+    return result_ids
+
+
+def seed_permissions():
+    """Update or create defined permissions."""
     permission_directory = os.path.join(settings.BASE_DIR, "management", "role", "permissions")
     permission_files = [
         f
@@ -427,50 +480,13 @@ def seed_permissions():
             data = json.load(json_file)
             for resource, operation_objects in data.items():
                 try:
-                    with transaction.atomic():
-                        new_scope_version = GlobalScopeState.get_latest_version(for_update=True) + 1
-                        resource_service = ConfiguredImplicitResourceService.from_settings()
-                        any_scope_updated = False
-
-                        for operation_object in operation_objects:
-                            # There are some old configs, e.g., cost-management still stay in CI
-                            if not isinstance(operation_object, str):
-                                permission_description = operation_object.get("description", "")
-                                operation = operation_object.get("verb")
-                                permission, created = Permission.objects.update_or_create(
-                                    permission=f"{app_name}:{resource}:{operation}",
-                                    defaults={"description": permission_description},
-                                    tenant=public_tenant,
-                                )
-                            else:
-                                permission, created = Permission.objects.update_or_create(
-                                    permission=f"{app_name}:{resource}:{operation_object}", tenant=public_tenant
-                                )
-                            if created:
-                                logger.info(f"Created permission {permission.permission}.")
-                            current_permission_ids.add(permission.id)
-
-                            if update_permission_scope_state(
-                                permission=permission,
-                                new_scope_version=new_scope_version,
-                                resource_service=resource_service,
-                            ):
-                                any_scope_updated = True
-
-                        if any_scope_updated:
-                            GlobalScopeState.set_latest_version(new_scope_version)
-
-                        # need to iterate over the objects with requirements AFTER all perms are created
-                        operation_objects_with_requires = [obj for obj in operation_objects if "requires" in obj]
-                        for operation_object in operation_objects_with_requires:
-                            if not isinstance(operation_object, str):
-                                required_verbs = operation_object.get("requires")
-                                verb = operation_object.get("verb")
-                                permission = Permission.objects.get(permission=f"{app_name}:{resource}:{verb}")
-                                required_permissions = Permission.objects.filter(
-                                    application=app_name, resource_type=resource, verb__in=required_verbs
-                                ).exclude(id=permission.id)
-                                permission.permissions.add(*required_permissions)
+                    current_permission_ids.update(
+                        _seed_resource_permissions(
+                            app_name=app_name,
+                            resource=resource,
+                            operation_objects=operation_objects,
+                        )
+                    )
                 except Exception as e:
                     seeding_failed = True
 
