@@ -21,15 +21,15 @@ from unittest.mock import Mock, patch
 from django.contrib.auth.models import User as DjangoUser
 from django.test import TestCase, override_settings
 from management.group.definer import add_roles, clone_default_group_in_public_schema, seed_group
+from management.group.inventory_api_dual_write_group_handler import InventoryApiDualWriteGroupHandler
 from management.group.model import Group
 from management.group.platform import GlobalPolicyIdService
-from management.group.inventory_api_dual_write_group_handler import InventoryApiDualWriteGroupHandler
+from management.inventory_replicator.inventory_replicator import ReplicationEventType
+from management.inventory_replicator.outbox_replicator import OutboxReplicator
 from management.models import Access, BindingMapping, Permission, Workspace
 from management.permission.scope_service import ImplicitResourceService, Scope
 from management.policy.model import Policy
-from management.inventory_replicator.outbox_replicator import OutboxReplicator
-from management.inventory_replicator.inventory_replicator import ReplicationEventType
-from management.role.definer import seed_roles
+from management.role.definer import seed_permissions, seed_roles
 from management.role.model import ResourceDefinition, Role
 from management.role.v2_model import CustomRoleV2, RoleV2, SeededRoleV2
 from management.role.v2_service import RoleV2Service
@@ -1152,6 +1152,7 @@ class ComprehensiveBootstrapMigrationTest(DualWriteTestCase):
     def setUp(self):
         """Set up test data using tenant bootstrap."""
         # Seed roles before calling super() so platform roles exist when fixture initializes
+        seed_permissions()
         seed_roles()
 
         super().setUp()

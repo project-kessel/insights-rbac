@@ -33,7 +33,7 @@ from management.inventory_replicator.outbox_replicator import OutboxReplicator
 from management.models import Permission, Workspace
 from management.permission.scope_service import ImplicitResourceService, PermissionScopeCache, permission_scope_cache
 from management.problem_details import ProblemType
-from management.role.definer import seed_roles
+from management.role.definer import seed_permissions, seed_roles
 from management.role.v2_model import CustomRoleV2, PlatformRoleV2, RoleV2, SeededRoleV2
 from management.role.v2_role_scope import v2_role_excluded_application_permission_ids_cache
 from management.role.v2_service import RoleV2Service
@@ -2169,6 +2169,7 @@ class RoleV2ViewSetTests(IdentityRequest):
 
     def test_delete_seeded(self):
         """Test that deleting a seeded role fails with status 400, not 404."""
+        seed_permissions()
         seed_roles()
 
         seeded_role = SeededRoleV2.objects.first()
@@ -2182,6 +2183,7 @@ class RoleV2ViewSetTests(IdentityRequest):
 
     def test_delete_mix_of_custom_and_seeded_returns_400(self):
         """Test that bulk-deleting a mix of custom + seeded roles returns 400 and deletes nothing."""
+        seed_permissions()
         seed_roles()
         seeded_role = SeededRoleV2.objects.first()
         self.assertIsNotNone(seeded_role)

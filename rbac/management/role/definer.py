@@ -168,7 +168,15 @@ def _make_role(data, config: _SeedRolesConfig, platform_roles=None, resource_ser
     if access_list:  # Allow external roles to have none access object
         for access_item in access_list:
             resource_def_list = access_item.pop("resourceDefinitions", [])
-            permission, _ = Permission.objects.get_or_create(**access_item, tenant=public_tenant)
+
+            try:
+                permission = Permission.objects.get(**access_item, tenant=public_tenant)
+            except Permission.DoesNotExist:
+                permission_name = access_item.get("permission", "<unknown>")
+                raise RuntimeError(
+                    f"Permission {permission_name} could not be found during role seeding; "
+                    f"ensure permission seeding is run before role seeding."
+                )
 
             access_obj = Access.objects.create(permission=permission, role=role, tenant=public_tenant)
             for resource_def_item in resource_def_list:

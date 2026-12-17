@@ -24,6 +24,7 @@ from management.group.model import Group
 from management.models import Permission
 from management.permission.scope_service import Scope
 from management.role.definer import (
+    seed_permissions,
     seed_roles,
 )
 from management.role.model import Role
@@ -49,6 +50,7 @@ class SystemRoleBindingScopeUpdateTests(DualWriteTestCase):
         """Set up test data."""
         super().setUp()
         self.public_tenant = Tenant.objects.get(tenant_name="public")
+        seed_permissions()
 
         # We are testing scope migration, which only considers groups when they are in a V1 tenant, so ensure that we
         # are testing with a V1 tenant.
@@ -106,14 +108,8 @@ class SystemRoleBindingScopeUpdateTests(DualWriteTestCase):
         # Redirect replicator
         mock_replicate.side_effect = InMemoryRelationReplicator(self.tuples).replicate
 
-        # Create a permission in public tenant that will initially have DEFAULT scope
-        permission = Permission.objects.create(
-            tenant=self.public_tenant,
-            application="inventory",
-            resource_type="hosts",
-            verb="read",
-            permission="inventory:hosts:read",
-        )
+        # This should have been created during seeding in setUp.
+        self.assertTrue(Permission.objects.filter(permission="inventory:hosts:read").exists())
 
         # Seed roles with DEFAULT scope for inventory permissions
         # (permissions not in ROOT or TENANT automatically fall to DEFAULT)
