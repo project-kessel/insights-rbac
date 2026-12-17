@@ -528,8 +528,11 @@ def seed_permissions():
         logger.info(f"Removing the following permissions(s): {perms_to_delete.values()}")
         # Actually remove perms no longer in DB
         with transaction.atomic():
-            for permission in perms_to_delete:
-                delete_permission(permission)
+            if perms_to_delete:
+                GlobalScopeState.set_latest_version(GlobalScopeState.get_latest_version(for_update=True) + 1)
+
+                for permission in perms_to_delete:
+                    delete_permission(permission)
 
 
 def delete_permission(permission: Permission):
