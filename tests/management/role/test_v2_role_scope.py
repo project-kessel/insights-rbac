@@ -28,6 +28,7 @@ from management.role.v2_role_scope import (
 from management.role.v2_service import RoleV2Service
 from management.role_binding.service import RoleBindingService
 from tests.identity_request import IdentityRequest
+from tests.v2_util import get_or_create_test_permission
 
 
 @override_settings(ATOMIC_RETRY_DISABLED=True)
@@ -39,8 +40,8 @@ class V2RoleScopeTests(IdentityRequest):
         self.service = RoleV2Service(tenant=self.tenant)
         v2_role_excluded_application_permission_ids_cache.invalidate()
 
-        self.inv_perm = Permission.objects.create(permission="inventory:hosts:read", tenant=self.tenant)
-        self.cost_perm = Permission.objects.create(permission="cost-management:cost:read", tenant=self.tenant)
+        self.inv_perm = get_or_create_test_permission("inventory:hosts:read")
+        self.cost_perm = get_or_create_test_permission("cost-management:cost:read")
 
         self.inventory_role = RoleV2.objects.create(name="inv_role", description="", tenant=self.tenant)
         self.inventory_role.permissions.add(self.inv_perm)
@@ -72,7 +73,7 @@ class V2RoleScopeTests(IdentityRequest):
     @override_settings(V2_MIGRATION_APP_EXCLUDE_LIST=["cost-management"])
     def test_cache_invalidate_picks_up_new_permission(self):
         v2_role_excluded_application_permission_ids_cache.permission_ids()
-        extra = Permission.objects.create(permission="cost-management:foo:read", tenant=self.tenant)
+        extra = get_or_create_test_permission("cost-management:foo:read")
         v2_role_excluded_application_permission_ids_cache.invalidate()
         ids = v2_role_excluded_application_permission_ids_cache.permission_ids()
         self.assertIn(extra.id, ids)

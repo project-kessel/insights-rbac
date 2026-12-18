@@ -20,9 +20,6 @@ from unittest.mock import Mock
 
 from django.db.models import Count
 from django.test import override_settings
-from rest_framework import serializers
-
-from api.models import Tenant
 from management.models import Permission
 from management.role.v2_model import CustomRoleV2, RoleV2
 from management.role.v2_serializer import (
@@ -33,9 +30,12 @@ from management.role.v2_serializer import (
     RoleV2ResponseSerializer,
 )
 from management.role.v2_service import RoleV2Service
-from management.utils import FieldSelectionValidationError
-from management.utils import PRINCIPAL_CACHE
+from management.utils import PRINCIPAL_CACHE, FieldSelectionValidationError
+from rest_framework import serializers
 from tests.identity_request import IdentityRequest
+from tests.v2_util import get_or_create_test_permission
+
+from api.models import Tenant
 
 
 class PermissionSerializerTests(IdentityRequest):
@@ -87,7 +87,7 @@ class RoleV2ResponseSerializerTests(IdentityRequest):
     def setUp(self):
         """Set up the serializer tests."""
         super().setUp()
-        self.permission = Permission.objects.create(permission="inventory:hosts:read", tenant=self.tenant)
+        self.permission = get_or_create_test_permission("inventory:hosts:read")
         self.role = CustomRoleV2.objects.create(
             name="Test Role",
             description="A test role",
@@ -136,7 +136,7 @@ class RoleV2SerializerFieldSelectionTests(IdentityRequest):
     def setUp(self):
         """Set up the serializer tests."""
         super().setUp()
-        self.permission = Permission.objects.create(permission="inventory:hosts:read", tenant=self.tenant)
+        self.permission = get_or_create_test_permission("inventory:hosts:read")
         self.role = RoleV2.objects.create(
             name="test_role",
             description="Test role description",
@@ -228,8 +228,8 @@ class RoleV2SerializerFieldSelectionTests(IdentityRequest):
     def test_multiple_permissions_serialization(self):
         """Test that role with multiple permissions serializes correctly."""
         # Add more permissions
-        perm2 = Permission.objects.create(permission="inventory:hosts:write", tenant=self.tenant)
-        perm3 = Permission.objects.create(permission="rbac:roles:read", tenant=self.tenant)
+        perm2 = get_or_create_test_permission("inventory:hosts:write")
+        perm3 = get_or_create_test_permission("rbac:roles:read")
         self.role.permissions.add(perm2, perm3)
 
         role = self._get_annotated_role()
@@ -413,7 +413,7 @@ class RoleV2RequestSerializerTests(IdentityRequest):
     def setUp(self):
         """Set up the serializer tests."""
         super().setUp()
-        self.permission = Permission.objects.create(permission="inventory:hosts:read", tenant=self.tenant)
+        self.permission = get_or_create_test_permission("inventory:hosts:read")
 
         # Mock request with tenant
         self.mock_request = Mock()

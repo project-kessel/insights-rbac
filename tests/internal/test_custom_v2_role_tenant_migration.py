@@ -33,7 +33,7 @@ from migration_tool.in_memory_tuples import (
     resource,
     subject,
 )
-from tests.v2_util import bootstrap_tenant_for_v2_test
+from tests.v2_util import bootstrap_tenant_for_v2_test, get_or_create_test_permission
 
 from api.models import Tenant
 
@@ -53,13 +53,7 @@ class ReplicateCustomV2RoleOwnerTests(TestCase):
         )
         bootstrap_tenant_for_v2_test(self.org_tenant)
 
-        self.perm = Permission.objects.create(
-            tenant=self.public_tenant,
-            application="inventory",
-            resource_type="hosts",
-            verb="read",
-            permission="inventory:hosts:read",
-        )
+        self.perm = get_or_create_test_permission("inventory:hosts:read")
 
     def test_replicates_owner_tuple_using_tenant_resource_id(self):
         """Each custom role with an org tenant gets one owner tuple replicated."""

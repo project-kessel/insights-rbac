@@ -17,31 +17,24 @@
 """Test the project middleware."""
 
 import collections
-from functools import partial
 import json
 import logging
 import os
+from functools import partial
+from importlib import reload
 from typing import Tuple
 from unittest.mock import Mock, patch
-from django.http import Http404, QueryDict, HttpResponse
+
+from django.http import Http404, HttpResponse, QueryDict
+from django.test import RequestFactory, TestCase
 from django.test.utils import override_settings
-from importlib import reload
-
-from django.test import TestCase, RequestFactory
-from django.urls import reverse
-
-from rest_framework import status
-from rest_framework.test import APIClient
-from django.urls import clear_url_caches
+from django.urls import clear_url_caches, reverse
 from joserfc.jwt import Token
-
-from api.common import RH_IDENTITY_HEADER
-from api.models import Tenant, User
-from api.serializers import create_tenant_name
 from management.authorization.invalid_token import InvalidTokenError
 from management.authorization.token_validator import TokenValidator
 from management.cache import TenantCache
 from management.group.definer import seed_group
+from management.models import Access, Group, Permission, Policy, Principal, ResourceDefinition, Role
 from management.tenant_mapping.model import TenantMapping
 from management.tenant_service.v2 import V2TenantBootstrapService
 from management.workspace.model import Workspace
@@ -53,8 +46,14 @@ from migration_tool.in_memory_tuples import (
     resource,
     subject,
 )
+from rest_framework import status
+from rest_framework.test import APIClient
 from tests.identity_request import IdentityRequest
-from tests.v2_util import bootstrap_tenant_for_v2_test
+from tests.v2_util import bootstrap_tenant_for_v2_test, get_or_create_test_permission
+
+from api.common import RH_IDENTITY_HEADER
+from api.models import Tenant, User
+from api.serializers import create_tenant_name
 from rbac import urls
 from rbac.middleware import (
     HttpResponseUnauthorizedRequest,
@@ -65,7 +64,6 @@ from rbac.middleware import (
     api_migration_counter,
 )
 from rbac.request_context import org_id_var, request_id_var, user_id_var
-from management.models import Access, Group, Permission, Principal, Policy, ResourceDefinition, Role
 
 
 class EnvironmentVarGuard(collections.abc.MutableMapping):
@@ -1063,7 +1061,7 @@ class AccessHandlingTest(TestCase):
         group.principals.add(principal)
         group.save()
         role = Role.objects.create(name="role1", tenant=self.tenant)
-        perm = Permission.objects.create(permission="rbac:group:write", tenant=self.tenant)
+        perm = get_or_create_test_permission("rbac:group:write")
         access = Access.objects.create(permission=perm, role=role, tenant=self.tenant)
         policy = Policy.objects.create(name="policy1", group=group, tenant=self.tenant)
         policy.roles.add(role)
@@ -1085,9 +1083,9 @@ class AccessHandlingTest(TestCase):
         group.principals.add(principal)
         group.save()
         role = Role.objects.create(name="role1", tenant=self.tenant)
-        perm = Permission.objects.create(permission="rbac:group:foo:bar", tenant=self.tenant)
+        perm = get_or_create_test_permission("rbac:group:quang")
         Access.objects.create(permission=perm, role=role, tenant=self.tenant)
-        perm2 = Permission.objects.create(permission="rbac:group:write", tenant=self.tenant)
+        perm2 = get_or_create_test_permission("rbac:group:write")
         access = Access.objects.create(permission=perm2, role=role, tenant=self.tenant)
         ResourceDefinition.objects.create(
             access=access, attributeFilter={"key": "group", "operation": "equal", "value": "1"}, tenant=self.tenant
@@ -1118,7 +1116,7 @@ class AccessHandlingTest(TestCase):
         group.principals.add(principal)
         group.save()
         role = Role.objects.create(name="role1", tenant=self.tenant)
-        perm = Permission.objects.create(permission="rbac:group:*", tenant=self.tenant)
+        perm = get_or_create_test_permission("rbac:group:*")
         access = Access.objects.create(permission=perm, role=role, tenant=self.tenant)
         ResourceDefinition.objects.create(
             access=access, attributeFilter={"key": "group", "operation": "equal", "value": "1"}, tenant=self.tenant
@@ -1149,7 +1147,7 @@ class AccessHandlingTest(TestCase):
         group.principals.add(principal)
         group.save()
         role = Role.objects.create(name="role1", tenant=self.tenant)
-        perm = Permission.objects.create(permission="rbac:*:*", tenant=self.tenant)
+        perm = get_or_create_test_permission("rbac:*:*")
         access = Access.objects.create(permission=perm, role=role, tenant=self.tenant)
         policy = Policy.objects.create(name="policy1", group=group, tenant=self.tenant)
         policy.roles.add(role)

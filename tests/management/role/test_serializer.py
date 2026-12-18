@@ -14,14 +14,16 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #
+import random
+from unittest.mock import Mock
+
 from django.test import TestCase
 from django.test.utils import override_settings
-from unittest.mock import Mock
-from api.models import Tenant
 from management.models import Permission, Workspace
-from management.role.serializer import RoleSerializer, ResourceDefinitionSerializer
+from management.role.serializer import ResourceDefinitionSerializer, RoleSerializer
+from tests.v2_util import get_or_create_test_permission
 
-import random
+from api.models import Tenant
 
 
 class RoleSerializerTest(TestCase):
@@ -75,7 +77,7 @@ class RoleSerializerTest(TestCase):
 
         # Serialize the input
         serializer = self.prepare_serializer(role_data)
-        Permission.objects.create(permission="app:*:read", tenant=Tenant.objects.get(tenant_name="public"))
+        get_or_create_test_permission("app:*:read")
 
         # Create the role
         role = serializer.create(serializer.validated_data)
@@ -89,7 +91,7 @@ class RoleSerializerTest(TestCase):
     def test_create_role_with_invalid_group_id_integer_fails(self):
         """Test that creating a role with integer values in group.id resource definition fails."""
         tenant = Tenant.objects.get(tenant_name="public")
-        Permission.objects.create(permission="inventory:groups:read", tenant=tenant)
+        get_or_create_test_permission("inventory:groups:read")
 
         # Prepare role data with integer in group.id
         role_data = {
@@ -120,7 +122,7 @@ class RoleSerializerTest(TestCase):
     def test_create_role_with_invalid_group_id_equal_integer_fails(self):
         """Test that creating a role with integer value in group.id with operation='equal' fails."""
         tenant = Tenant.objects.get(tenant_name="public")
-        Permission.objects.create(permission="inventory:groups:read", tenant=tenant)
+        get_or_create_test_permission("inventory:groups:read")
 
         # Prepare role data with integer in group.id
         role_data = {
@@ -151,7 +153,7 @@ class RoleSerializerTest(TestCase):
     def test_update_role_with_invalid_group_id_integer_fails(self):
         """Test that updating a role with integer values in group.id resource definition fails."""
         tenant = Tenant.objects.get(tenant_name="public")
-        Permission.objects.create(permission="inventory:groups:read", tenant=tenant)
+        get_or_create_test_permission("inventory:groups:read")
 
         # First create a valid role
         valid_role_data = {
@@ -250,7 +252,7 @@ class ResourceDefinitionTest(TestCase):
 
         # Serialize the input
         role_serializer = RoleSerializerTest.prepare_serializer(RoleSerializerTest, role_data)
-        Permission.objects.create(permission=permission_str, tenant=self.tenant)
+        get_or_create_test_permission(permission_str)
 
         # Create the role
         role = role_serializer.create(role_serializer.validated_data)
@@ -297,7 +299,7 @@ class ResourceDefinitionTest(TestCase):
 
         # Serialize the input
         role_serializer = RoleSerializerTest.prepare_serializer(RoleSerializerTest, role_data)
-        Permission.objects.create(permission=permission_str, tenant=self.tenant)
+        get_or_create_test_permission(permission_str)
 
         # Create the role
         role = role_serializer.create(role_serializer.validated_data)
@@ -346,7 +348,7 @@ class ResourceDefinitionTest(TestCase):
 
         # Serialize the input
         role_serializer = RoleSerializerTest.prepare_serializer(RoleSerializerTest, role_data)
-        Permission.objects.create(permission=permission_str, tenant=self.tenant)
+        get_or_create_test_permission(permission_str)
 
         # Create the role
         role = role_serializer.create(role_serializer.validated_data)
@@ -385,7 +387,7 @@ class ResourceDefinitionTest(TestCase):
 
         # Serialize the input
         role_serializer = RoleSerializerTest.prepare_serializer(RoleSerializerTest, role_data)
-        Permission.objects.create(permission=permission_str, tenant=self.tenant)
+        get_or_create_test_permission(permission_str)
 
         # Create the role
         role = role_serializer.create(role_serializer.validated_data)
@@ -428,7 +430,7 @@ class ResourceDefinitionTest(TestCase):
 
         # Serialize the input
         role_serializer = RoleSerializerTest.prepare_serializer(RoleSerializerTest, role_data)
-        Permission.objects.create(permission=permission_str, tenant=self.tenant)
+        get_or_create_test_permission(permission_str)
 
         # Create the role
         role = role_serializer.create(role_serializer.validated_data)
@@ -475,7 +477,7 @@ class ResourceDefinitionTest(TestCase):
 
         # Serialize the input
         role_serializer = RoleSerializerTest.prepare_serializer(RoleSerializerTest, role_data)
-        Permission.objects.create(permission=permission_str, tenant=self.tenant)
+        get_or_create_test_permission(permission_str)
 
         # Create the role
         role = role_serializer.create(role_serializer.validated_data)
@@ -522,7 +524,7 @@ class ResourceDefinitionTest(TestCase):
 
         # Serialize the input
         role_serializer = RoleSerializerTest.prepare_serializer(RoleSerializerTest, role_data)
-        Permission.objects.create(permission=permission_str, tenant=self.tenant)
+        get_or_create_test_permission(permission_str)
 
         # Create the role
         role = role_serializer.create(role_serializer.validated_data)
@@ -571,7 +573,7 @@ class ResourceDefinitionTest(TestCase):
 
         # Serialize the input
         role_serializer = RoleSerializerTest.prepare_serializer(RoleSerializerTest, role_data)
-        Permission.objects.create(permission=permission_str, tenant=self.tenant)
+        get_or_create_test_permission(permission_str)
 
         # Create the role
         role = role_serializer.create(role_serializer.validated_data)
@@ -616,7 +618,7 @@ class ResourceDefinitionTest(TestCase):
 
         # Serialize the input
         role_serializer = RoleSerializerTest.prepare_serializer(RoleSerializerTest, role_data)
-        Permission.objects.create(permission=permission_str, tenant=self.tenant)
+        get_or_create_test_permission(permission_str)
 
         # Create the role
         role = role_serializer.create(role_serializer.validated_data)

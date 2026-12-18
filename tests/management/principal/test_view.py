@@ -18,20 +18,21 @@
 
 import copy
 from datetime import datetime
-from unittest.mock import patch, ANY
+from unittest.mock import ANY, patch
 from uuid import uuid4
 
-from django.urls import reverse
 from django.test.utils import override_settings
+from django.urls import reverse
+from management.models import *
+from management.principal.proxy import PrincipalProxy
+from management.principal.unexpected_status_code_from_it import UnexpectedStatusCodeFromITError
 from rest_framework import status
 from rest_framework.test import APIClient
+from tests.identity_request import IdentityRequest
+from tests.v2_util import get_or_create_test_permission
 
 from api.common.pagination import StandardResultsSetPagination
 from api.models import Tenant, User
-from management.models import *
-from management.principal.unexpected_status_code_from_it import UnexpectedStatusCodeFromITError
-from tests.identity_request import IdentityRequest
-from management.principal.proxy import PrincipalProxy
 
 
 class PrincipalViewNonAdminTests(IdentityRequest):
@@ -79,13 +80,7 @@ class PrincipalViewNonAdminTests(IdentityRequest):
         policy = Policy.objects.create(name="Non-admin policy", group=group, tenant=self.non_admin_tenant)
         role = Role.objects.create(name="Non-admin role", tenant=self.non_admin_tenant)
         policy.roles.add(role)
-        permission = Permission.objects.create(
-            application="rbac",
-            resource_type="principals",
-            verb="read",
-            permission="rbac:principal:read",
-            tenant=self.non_admin_tenant,
-        )
+        permission = get_or_create_test_permission("rbac:principal:read")
         access = Access.objects.create(permission=permission, role=role, tenant=self.non_admin_tenant)
 
         url = reverse("v1_management:principals")
