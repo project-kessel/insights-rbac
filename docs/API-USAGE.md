@@ -87,7 +87,10 @@ These are distinct checks:
    Org admins can also `GET /api/rbac/v1/tenant/opt-in/eligibility/`, returning
    `{"eligible": true}` or an ineligibility report. Opt-in is an administrative
    operation, not a harmless probe: `PATCH` to the opt-in URL with
-   `{"v2_opted_in": true}` checks eligibility and can return 422. Opt-in is
+   `{"v2_opted_in": true}` returns 422 with the ineligibility report when the
+   tenant is ineligible. If the tenant is eligible but a workspace, default group,
+   or platform role required for opt-in is missing, the API returns 500 with the
+   reason in `errors[].detail` and rolls back the opt-in. Opt-in is
    publicly one-way: this API does not accept false or null. Internal opt-out
    is possible before V2 write activation, but not after it. Do not opt in
    without organizational approval.

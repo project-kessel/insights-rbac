@@ -56,6 +56,7 @@ from tests.v2_util import (
     assert_problem_details_response_with,
     bootstrap_tenant_for_v2_test,
     is_problem_details_response,
+    opt_in_tenant_for_v2_test,
 )
 
 from api.common import RH_IDENTITY_HEADER
@@ -79,7 +80,7 @@ class GroupV2ViewTestBase(IdentityRequest):
         bootstrap_tenant_for_v2_test(self.tenant)
         self.client = APIClient()
 
-        set_v2_opt_in_state(self.tenant, True)
+        opt_in_tenant_for_v2_test(self.tenant)
 
         self.enterContext(
             patch(
@@ -191,7 +192,7 @@ class GroupV2ListViewTest(GroupV2ViewTestBase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         body = response.json()
         self.assertEqual(len(body["data"]), 1)
-        self.assertEqual(body["meta"]["count"], Group.objects.filter(tenant=self.tenant).count())
+        self.assertEqual(body["meta"]["count"], 4)  # alpha, beta and the two public default groups
         self.assertIn("next", body["links"])
 
     def test_list_excludes_other_tenant_groups(self):
@@ -799,15 +800,13 @@ class GroupV2PublicDefaultGroupsViewTest(GroupV2ViewTestBase):
     """Tests for the public tenant's default groups falling back into list/retrieve (V1 parity)."""
 
     def setUp(self):
-        """Create the public tenant's platform and admin default groups, and non-admin request headers."""
+        """Use lowercase fixture names for stable ordering across database collations."""
         super().setUp()
-        public_tenant = Tenant.objects.get(tenant_name=Tenant.PUBLIC_TENANT_NAME)
-        self.public_platform_default = Group.objects.create(
-            name="default access", platform_default=True, system=True, tenant=public_tenant
-        )
-        self.public_admin_default = Group.objects.create(
-            name="default admin access", admin_default=True, system=True, tenant=public_tenant
-        )
+        self.public_platform_default = Group.platform_default_set().public_tenant_only().get()
+        self.public_admin_default = Group.admin_default_set().public_tenant_only().get()
+        for group in (self.public_platform_default, self.public_admin_default):
+            group.name = group.name.lower()
+            group.save(update_fields=["name"])
         non_admin_context = self._create_request_context(self.customer_data, self.user_data, is_org_admin=False)
         self.non_admin_headers = non_admin_context["request"].META
         self.missing_org_admin_flag_headers = self._headers_missing_org_admin_flag()
@@ -919,7 +918,7 @@ class GroupV2PublicDefaultGroupsViewTest(GroupV2ViewTestBase):
         self.assertEqual(self._names(response), ["beta"])
 
     def test_list_role_names_excludes_public_default_groups(self):
-        """role_names filters out public default groups, which have no role bindings, even when they'd fall back."""
+        """Only the group bound to the requested role matches the role_names filter."""
         self._bind(self.group_a, self.role_1)
 
         response = self._list(role_names="role_1")
@@ -1847,12 +1846,7 @@ class GroupV2AddPrincipalsViewTest(GroupV2ViewTestBase):
 
     def test_add_to_public_default_group_not_found_skips_external_validation(self):
         """A public default group is not writable, so the 404 comes back without calling BOP or IT."""
-        public_default = Group.objects.create(
-            name="default access",
-            platform_default=True,
-            system=True,
-            tenant=Tenant.objects.get(tenant_name=Tenant.PUBLIC_TENANT_NAME),
-        )
+        public_default = Group.platform_default_set().public_tenant_only().get()
         self.it_client_ids.add("new-sa")
 
         # Retrieve resolves the group, so the 404 below is about the group not being writable rather than
