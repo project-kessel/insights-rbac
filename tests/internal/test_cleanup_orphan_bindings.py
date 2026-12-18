@@ -17,10 +17,16 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 import uuid
 from unittest.mock import patch
+
 from django.test import override_settings
+from internal.migrations.remove_orphan_relations import (
+    cleanup_tenant_orphan_bindings,
+    cleanup_tenant_orphaned_relationships,
+)
+from internal.utils import rebuild_tenant_workspace_relations
+from management.inventory_replicator.noop_replicator import NoopReplicator
 from management.models import BindingMapping, Workspace
 from management.principal.model import Principal
-from management.inventory_replicator.noop_replicator import NoopReplicator
 from management.role.model import Role
 from management.role.v2_model import CustomRoleV2, SeededRoleV2
 from management.role_binding.model import RoleBinding
@@ -29,22 +35,17 @@ from management.workspace.service import WorkspaceService
 from migration_tool.in_memory_tuples import (
     InMemoryRelationReplicator,
     all_of,
-    resource,
     relation,
-    subject,
+    resource,
     resource_type,
+    subject,
     subject_type,
 )
 from migration_tool.migrate_binding_scope import migrate_all_role_bindings
 from migration_tool.utils import create_relationship
-from internal.migrations.remove_orphan_relations import (
-    cleanup_tenant_orphaned_relationships,
-    cleanup_tenant_orphan_bindings,
-)
-from internal.utils import rebuild_tenant_workspace_relations
 from tests.management.role.test_dual_write import DualWriteTestCase
 from tests.util import assert_v1_v2_tuples_fully_consistent
-from tests.v2_util import make_read_tuples_mock
+from tests.v2_util import make_read_tuples_mock, override_scopes
 
 
 @override_settings(ATOMIC_RETRY_DISABLED=True)
@@ -76,10 +77,9 @@ class CleanupOrphanBindingsTest(DualWriteTestCase):
         mock_replicate.side_effect = NoopReplicator().replicate
 
     @override_settings(
-        ROOT_SCOPE_PERMISSIONS="",
-        TENANT_SCOPE_PERMISSIONS="",
         REPLICATION_TO_RELATION_ENABLED=True,
     )
+    @override_scopes.all_default()
     @patch("management.inventory_replicator.outbox_replicator.OutboxReplicator.replicate")
     def test_cleanup_orphaned_group_relationships(self, mock_replicate):
         """
@@ -158,10 +158,9 @@ class CleanupOrphanBindingsTest(DualWriteTestCase):
         self._expect_v2_consistent()
 
     @override_settings(
-        ROOT_SCOPE_PERMISSIONS="",
-        TENANT_SCOPE_PERMISSIONS="",
         REPLICATION_TO_RELATION_ENABLED=True,
     )
+    @override_scopes.all_default()
     @patch("management.inventory_replicator.outbox_replicator.OutboxReplicator.replicate")
     def test_cleanup_orphaned_principal_relationships(self, mock_replicate):
         """Test that an orphaned role binding to principal subject relation is removed."""
@@ -204,10 +203,9 @@ class CleanupOrphanBindingsTest(DualWriteTestCase):
         self._expect_v2_consistent()
 
     @override_settings(
-        ROOT_SCOPE_PERMISSIONS="",
-        TENANT_SCOPE_PERMISSIONS="",
         REPLICATION_TO_RELATION_ENABLED=True,
     )
+    @override_scopes.all_default()
     @patch("management.inventory_replicator.outbox_replicator.OutboxReplicator.replicate")
     def test_cleanup_orphaned_custom_role_relationships(self, mock_replicate):
         """
@@ -300,10 +298,9 @@ class CleanupOrphanBindingsTest(DualWriteTestCase):
         self._expect_v2_consistent()
 
     @override_settings(
-        ROOT_SCOPE_PERMISSIONS="",
-        TENANT_SCOPE_PERMISSIONS="",
         REPLICATION_TO_RELATION_ENABLED=True,
     )
+    @override_scopes.all_default()
     @patch("management.inventory_replicator.outbox_replicator.OutboxReplicator.replicate")
     def test_custom_role_removed_permission(self, mock_replicate):
         self._enable_replicate_mock(mock_replicate)
@@ -368,10 +365,9 @@ class CleanupOrphanBindingsTest(DualWriteTestCase):
         self._expect_v2_consistent()
 
     @override_settings(
-        ROOT_SCOPE_PERMISSIONS="",
-        TENANT_SCOPE_PERMISSIONS="",
         REPLICATION_TO_RELATION_ENABLED=True,
     )
+    @override_scopes.all_default()
     @patch("management.inventory_replicator.outbox_replicator.OutboxReplicator.replicate")
     def test_cleanup_orphaned_scope_binding_relationships(self, mock_replicate):
         """
@@ -434,10 +430,9 @@ class CleanupOrphanBindingsTest(DualWriteTestCase):
         self._expect_v2_consistent()
 
     @override_settings(
-        ROOT_SCOPE_PERMISSIONS="",
-        TENANT_SCOPE_PERMISSIONS="",
         REPLICATION_TO_RELATION_ENABLED=True,
     )
+    @override_scopes.all_default()
     @patch("management.inventory_replicator.outbox_replicator.OutboxReplicator.replicate")
     def test_cleanup_orphaned_workspace_and_stale_parent(self, mock_replicate):
         """
@@ -557,10 +552,9 @@ class CleanupOrphanBindingsTest(DualWriteTestCase):
         self.assertEqual(len(binding_role_after), 0, "Orphaned binding's role tuple should be removed")
 
     @override_settings(
-        ROOT_SCOPE_PERMISSIONS="",
-        TENANT_SCOPE_PERMISSIONS="",
         REPLICATION_TO_RELATION_ENABLED=True,
     )
+    @override_scopes.all_default()
     @patch("management.inventory_replicator.outbox_replicator.OutboxReplicator.replicate")
     def test_cleanup_skips_builtin_bindings_without_custom_default_group(self, mock_replicate):
         """
@@ -603,10 +597,9 @@ class CleanupOrphanBindingsTest(DualWriteTestCase):
         self._expect_v2_consistent()
 
     @override_settings(
-        ROOT_SCOPE_PERMISSIONS="",
-        TENANT_SCOPE_PERMISSIONS="",
         REPLICATION_TO_RELATION_ENABLED=True,
     )
+    @override_scopes.all_default()
     @patch("management.inventory_replicator.outbox_replicator.OutboxReplicator.replicate")
     def test_cleanup_does_not_remove_system_role_permissions(self, mock_replicate):
         """
@@ -646,10 +639,9 @@ class CleanupOrphanBindingsTest(DualWriteTestCase):
         self._expect_v2_consistent()
 
     @override_settings(
-        ROOT_SCOPE_PERMISSIONS="",
-        TENANT_SCOPE_PERMISSIONS="",
         REPLICATION_TO_RELATION_ENABLED=True,
     )
+    @override_scopes.all_default()
     @patch("management.inventory_replicator.outbox_replicator.OutboxReplicator.replicate")
     def test_cleanup_and_migration_fixes_orphans(self, mock_replicate):
         """
@@ -773,10 +765,9 @@ class CleanupOrphanBindingsTest(DualWriteTestCase):
             self.assertEqual(len(group1_after), 1, "Group1 tuple should exist after migration")
 
     @override_settings(
-        ROOT_SCOPE_PERMISSIONS="",
-        TENANT_SCOPE_PERMISSIONS="",
         REPLICATION_TO_RELATION_ENABLED=True,
     )
+    @override_scopes.all_default()
     @patch("management.inventory_replicator.outbox_replicator.OutboxReplicator.replicate")
     def test_dry_run_does_not_modify_tuples(self, mock_replicate):
         """
@@ -819,10 +810,9 @@ class CleanupOrphanBindingsTest(DualWriteTestCase):
         self.assertEqual(result["ordinary_bindings_altered_count"], 1, "Should have altered one role binding")
 
     @override_settings(
-        ROOT_SCOPE_PERMISSIONS="",
-        TENANT_SCOPE_PERMISSIONS="",
         REPLICATION_TO_RELATION_ENABLED=True,
     )
+    @override_scopes.all_default()
     @patch("management.inventory_replicator.outbox_replicator.OutboxReplicator.replicate")
     def test_preserve_system(self, replicate):
         """Test that the full migration does not break system role bindings with multiple groups."""
@@ -956,10 +946,9 @@ class RebuildTenantWorkspaceRelationsTest(DualWriteTestCase):
         return read_tuples_fn
 
     @override_settings(
-        ROOT_SCOPE_PERMISSIONS="",
-        TENANT_SCOPE_PERMISSIONS="",
         REPLICATION_TO_RELATION_ENABLED=True,
     )
+    @override_scopes.all_default()
     @patch("management.inventory_replicator.outbox_replicator.OutboxReplicator.replicate")
     def test_rebuild_creates_missing_workspace_parent_relations(self, mock_replicate):
         """
@@ -1034,10 +1023,9 @@ class RebuildTenantWorkspaceRelationsTest(DualWriteTestCase):
         self.assertEqual(len(default_parent_after), 1, "Default workspace should have parent tuple to root workspace")
 
     @override_settings(
-        ROOT_SCOPE_PERMISSIONS="",
-        TENANT_SCOPE_PERMISSIONS="",
         REPLICATION_TO_RELATION_ENABLED=True,
     )
+    @override_scopes.all_default()
     @patch("management.inventory_replicator.outbox_replicator.OutboxReplicator.replicate")
     def test_rebuild_detects_orphaned_workspaces_with_bindings(self, mock_replicate):
         """
@@ -1106,10 +1094,9 @@ class RebuildTenantWorkspaceRelationsTest(DualWriteTestCase):
         self.assertEqual(len(parent_after), 1, "Should have parent tuple after rebuild")
 
     @override_settings(
-        ROOT_SCOPE_PERMISSIONS="",
-        TENANT_SCOPE_PERMISSIONS="",
         REPLICATION_TO_RELATION_ENABLED=True,
     )
+    @override_scopes.all_default()
     @patch("management.inventory_replicator.outbox_replicator.OutboxReplicator.replicate")
     def test_rebuild_dry_run_does_not_create_tuples(self, mock_replicate):
         """
@@ -1160,10 +1147,9 @@ class RebuildTenantWorkspaceRelationsTest(DualWriteTestCase):
         self.assertEqual(len(parent_after), 0, "Should still have no parent tuple after dry run")
 
     @override_settings(
-        ROOT_SCOPE_PERMISSIONS="",
-        TENANT_SCOPE_PERMISSIONS="",
         REPLICATION_TO_RELATION_ENABLED=True,
     )
+    @override_scopes.all_default()
     @patch("management.inventory_replicator.outbox_replicator.OutboxReplicator.replicate")
     def test_rebuild_skips_existing_parent_relations(self, mock_replicate):
         """
@@ -1239,10 +1225,9 @@ class RebuildTenantWorkspaceRelationsTest(DualWriteTestCase):
         self.assertEqual(len(default_parent_after), 1, "Default workspace should now have parent tuple")
 
     @override_settings(
-        ROOT_SCOPE_PERMISSIONS="",
-        TENANT_SCOPE_PERMISSIONS="",
         REPLICATION_TO_RELATION_ENABLED=True,
     )
+    @override_scopes.all_default()
     @patch("management.inventory_replicator.outbox_replicator.OutboxReplicator.replicate")
     def test_rebuild_then_cleanup_finds_all_workspaces(self, mock_replicate):
         """

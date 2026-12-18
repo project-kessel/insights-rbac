@@ -33,7 +33,7 @@ from migration_tool.migrate_binding_scope import migrate_all_role_bindings
 from migration_tool.models import V2role, V2rolebinding
 from tests.management.role.test_dual_write import DualWriteTestCase
 from tests.util import assert_v1_v2_tuples_fully_consistent
-from tests.v2_util import bootstrap_tenant_for_v2_test, make_read_tuples_mock
+from tests.v2_util import bootstrap_tenant_for_v2_test, make_read_tuples_mock, override_scopes
 
 from api.models import Tenant, User
 
@@ -42,9 +42,8 @@ from api.models import Tenant, User
     V2_BOOTSTRAP_TENANT=True,
     REPLICATION_TO_RELATION_ENABLED=True,
     ATOMIC_RETRY_DISABLED=True,
-    ROOT_SCOPE_PERMISSIONS="",
-    TENANT_SCOPE_PERMISSIONS="",
 )
+@override_scopes.all_default()
 class TestRemoveOrphanRelations(DualWriteTestCase):
 
     def _do_fix_orphans(self, args: Optional[list[str]] = None):

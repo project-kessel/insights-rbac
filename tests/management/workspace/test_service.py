@@ -52,6 +52,7 @@ from tests.v2_util import (
     WorkspaceCacheReplicator,
     bootstrap_tenant_for_v2_test,
     get_or_create_test_permission,
+    override_scopes,
     seed_v2_role_from_v1,
 )
 
@@ -360,9 +361,8 @@ class WorkspaceServiceUpdateTests(WorkspaceServiceTestBase):
 @override_settings(
     ATOMIC_RETRY_DISABLED=True,
     REPLICATION_TO_RELATION_ENABLED=True,
-    ROOT_SCOPE_PERMISSIONS="",
-    TENANT_SCOPE_PERMISSIONS="",
 )
+@override_scopes(root="", tenant="")
 class WorkspaceServiceDestroyTests(WorkspaceServiceTestBase):
     """Tests for the destroy method"""
 

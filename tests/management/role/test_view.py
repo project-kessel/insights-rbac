@@ -58,7 +58,7 @@ from rest_framework.test import APIClient
 from tests.core.test_kafka import copy_call_args
 from tests.identity_request import IdentityRequest
 from tests.util import assert_v1_v2_locally_consistent, assert_v1_v2_tuples_fully_consistent
-from tests.v2_util import bootstrap_tenant_for_v2_test, get_or_create_test_permission
+from tests.v2_util import bootstrap_tenant_for_v2_test, get_or_create_test_permission, override_scopes
 
 from api.models import Tenant
 
@@ -1684,9 +1684,8 @@ class RoleViewsetTests(IdentityRequest):
     @override_settings(
         ROLE_CREATE_ALLOW_LIST="compliance,inventory",
         REPLICATION_TO_RELATION_ENABLED=True,
-        ROOT_SCOPE_PERMISSIONS="inventory:*:*",
-        TENANT_SCOPE_PERMISSIONS="",
     )
+    @override_scopes(root="inventory:*:*", tenant="")
     @patch("management.inventory_replicator.outbox_replicator.OutboxReplicator.replicate")
     def test_update_role_scoped(self, replicate):
         """Test that updating a role properly updates its scope."""
