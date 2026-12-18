@@ -17,11 +17,9 @@
 """Test the group model."""
 
 from django.test import TestCase
-
-# from unittest.mock import Mock
-
 from management.models import Access, Permission
 from tests.identity_request import IdentityRequest
+from tests.v2_util import get_or_create_test_permission
 
 
 class AccessModelTests(IdentityRequest):
@@ -31,7 +29,7 @@ class AccessModelTests(IdentityRequest):
         """Set up the access model tests."""
         super().setUp()
 
-        self.permission = Permission.objects.create(permission="app:*:*", tenant=self.tenant)
+        self.permission = get_or_create_test_permission("app:*:*")
         self.access = Access.objects.create(permission=self.permission, tenant=self.tenant)
 
     def tearDown(self):

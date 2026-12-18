@@ -33,7 +33,7 @@ from management.role_binding.model import RoleBinding
 from management.role_binding.service import RoleBindingService
 from management.workspace.model import Workspace
 from tests.identity_request import IdentityRequest
-from tests.v2_util import bootstrap_tenant_for_v2_test
+from tests.v2_util import bootstrap_tenant_for_v2_test, get_or_create_test_permission
 
 
 def create_ocm_seeded_role(name: str = "OCM Cluster Viewer", *, with_permission: bool = False) -> SeededRoleV2:
@@ -54,7 +54,7 @@ def create_ocm_seeded_role(name: str = "OCM Cluster Viewer", *, with_permission:
         },
     )
     if with_permission:
-        ocm_perm = Permission.objects.create(permission="ocm:cluster:view", tenant=public_tenant)
+        ocm_perm = get_or_create_test_permission("ocm:cluster:view")
         v2_role.permissions.set([ocm_perm])
         Access.objects.create(permission=ocm_perm, role=v1_role, tenant=public_tenant)
     else:
@@ -168,7 +168,7 @@ class OcmRoleV2ListTests(IdentityRequest):
         )
         self.ocm_role = create_ocm_seeded_role()
         self.non_ocm_role = RoleV2.objects.create(name="inventory role", description="", tenant=self.tenant)
-        inv_perm = Permission.objects.create(permission="inventory:hosts:read", tenant=self.tenant)
+        inv_perm = get_or_create_test_permission("inventory:hosts:read")
         self.non_ocm_role.permissions.add(inv_perm)
 
     def tearDown(self):
@@ -420,7 +420,7 @@ class OcmMigrationWorkspaceFilterTests(IdentityRequest):
             role=self.ocm_v1_role,
         )
 
-        self.ocm_perm = Permission.objects.create(permission="ocm:cluster:read", tenant=self.public_tenant)
+        self.ocm_perm = get_or_create_test_permission("ocm:cluster:read")
         self.access = Access.objects.create(
             permission=self.ocm_perm,
             role=self.ocm_v1_role,
@@ -529,7 +529,7 @@ class OcmMigrationWorkspaceFilterTests(IdentityRequest):
             tenant=self.tenant,
             description="Not OCM",
         )
-        non_ocm_perm = Permission.objects.create(permission="inventory:hosts:write", tenant=self.tenant)
+        non_ocm_perm = get_or_create_test_permission("inventory:hosts:write")
         non_ocm_access = Access.objects.create(
             permission=non_ocm_perm,
             role=non_ocm_role,

@@ -32,6 +32,7 @@ from management.role_binding.model import RoleBinding, RoleBindingGroup
 from management.tenant_mapping.model import TenantMapping
 from rest_framework.test import APIClient
 from tests.identity_request import IdentityRequest
+from tests.v2_util import get_or_create_test_permission
 
 from api.models import Tenant
 
@@ -86,7 +87,7 @@ class OCMV2RolesTests(IdentityRequest):
         self.role.save()
         self.policy.delete()
         self.v1.delete()
-        permission = Permission.objects.create(permission="ocm:cluster:read", tenant=self.public)
+        permission = get_or_create_test_permission("ocm:cluster:read")
         self.role.permissions.add(permission)
         response = self.get_roles()
         self.assertEqual(response.status_code, 200)
