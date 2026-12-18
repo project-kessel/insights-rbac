@@ -35,7 +35,7 @@ from management.group.definer import seed_group
 from management.group.platform import GlobalPolicyIdService
 from management.models import Group, Permission, Principal, Workspace
 from management.permission.scope_service import CONCRETE_SCOPES, Scope
-from management.role.definer import seed_roles
+from management.role.definer import seed_permissions, seed_roles
 from management.role.platform import platform_v2_role_uuid_for
 from management.role.v2_model import PlatformRoleV2, RoleV2, SeededRoleV2
 from management.role.v2_service import RoleV2Service
@@ -50,7 +50,7 @@ from migration_tool.in_memory_tuples import InMemoryRelationReplicator
 from rest_framework import status
 from rest_framework.test import APIClient
 from tests.identity_request import IdentityRequest, TransactionalIdentityRequest
-from tests.v2_util import bootstrap_tenant_for_v2_test
+from tests.v2_util import bootstrap_tenant_for_v2_test, get_or_create_test_permission
 
 from api.models import Tenant
 from rbac import urls
@@ -108,10 +108,7 @@ class RoleBindingListViewSetTest(IdentityRequest):
         )
 
         # Create permission and roles
-        self.permission = Permission.objects.create(
-            permission="app:resource:read",
-            tenant=self.tenant,
-        )
+        self.permission = get_or_create_test_permission("app:resource:read")
 
         # Create multiple roles and bindings for testing
         self.roles = []
@@ -1630,10 +1627,7 @@ class RoleBindingViewSetTest(IdentityRequest):
         set_v2_opt_in_state(self.tenant, True)
 
         # Create permission and role
-        self.permission = Permission.objects.create(
-            permission="app:resource:read",
-            tenant=self.tenant,
-        )
+        self.permission = get_or_create_test_permission("app:resource:read")
 
         self.role = RoleV2.objects.create(
             name="test_role",
@@ -3244,6 +3238,7 @@ class DefaultBindingsAPITests(TestCase):
 
         # Seed platform roles and default groups (required for default bindings)
         # Moved to setUp() instead of setUpClass() to avoid race conditions in parallel test execution
+        seed_permissions()
         seed_roles()
         seed_group()
 
@@ -3518,7 +3513,7 @@ class BatchCreateViewTests(IdentityRequest):
             parent=self.default_workspace,
         )
 
-        self.permission = Permission.objects.create(permission="app:resource:read", tenant=self.tenant)
+        self.permission = get_or_create_test_permission("app:resource:read")
         self.role_service = RoleV2Service()
         self.role = self.role_service.create(
             name="test_role",
@@ -3926,8 +3921,8 @@ class UpdateRoleBindingsBySubjectAPITests(IdentityRequest):
         )
 
         # Create permissions and roles using RoleV2Service
-        Permission.objects.create(permission="app:resource:read", tenant=self.tenant)
-        Permission.objects.create(permission="app:resource:write", tenant=self.tenant)
+        get_or_create_test_permission("app:resource:read")
+        get_or_create_test_permission("app:resource:write")
 
         from management.role.v2_service import RoleV2Service
 
@@ -4471,7 +4466,7 @@ class RoleBindingViewSetAtomicWiringTests(IdentityRequest):
             parent=self.default_workspace,
         )
 
-        Permission.objects.create(permission="app:resource:read", tenant=self.tenant)
+        get_or_create_test_permission("app:resource:read")
         role_service = RoleV2Service()
         self.role = role_service.create(
             name="wiring_role",
@@ -4563,8 +4558,8 @@ class RoleBindingAuditLogTests(TransactionalIdentityRequest):
 
         set_v2_opt_in_state(self.tenant, True)
 
-        self.permission1 = Permission.objects.create(permission="app:resource:read", tenant=self.tenant)
-        self.permission2 = Permission.objects.create(permission="app:resource:write", tenant=self.tenant)
+        self.permission1 = get_or_create_test_permission("app:resource:read")
+        self.permission2 = get_or_create_test_permission("app:resource:write")
 
         self.role1 = RoleV2.objects.create(name="role1", description="Test role 1", tenant=self.tenant)
         self.role1.permissions.add(self.permission1)

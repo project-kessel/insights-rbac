@@ -23,50 +23,54 @@ from unittest.mock import patch
 
 from django.test import TestCase, override_settings
 from django.utils import timezone
-
-from api.cross_access.model import CrossAccountRequest
-from api.cross_access.inventory_api_dual_write_cross_access_handler import InventoryApiDualWriteCrossAccessHandler
+from internal.utils import (
+    clean_invalid_workspace_resource_definitions,
+    expire_orphaned_cross_account_requests,
+    remove_unassigned_system_binding_mappings,
+    replicate_missing_binding_tuples,
+)
 from management.group.definer import seed_group
-from management.group.model import Group
 from management.group.inventory_api_dual_write_group_handler import InventoryApiDualWriteGroupHandler
-from management.models import BindingMapping, Workspace, Access, Permission
+from management.group.model import Group
+from management.inventory_replicator.inventory_replicator import ReplicationEventType
+from management.inventory_replicator.noop_replicator import NoopReplicator
+from management.models import Access, BindingMapping, Permission, Workspace
 from management.permission.scope_service import CONCRETE_SCOPES, Scope
 from management.policy.model import Policy
 from management.principal.model import Principal
-from management.inventory_replicator.noop_replicator import NoopReplicator
-from management.inventory_replicator.inventory_replicator import ReplicationEventType
-from management.role.definer import seed_roles
-from management.role.model import Role, ResourceDefinition
+from management.role.definer import seed_permissions, seed_roles
+from management.role.model import ResourceDefinition, Role
 from management.role.v2_model import RoleV2
 from management.role.v2_service import RoleV2Service
 from management.role_binding.model import RoleBinding, RoleBindingGroup, RoleBindingPrincipal
-from management.role_binding.service import RoleBindingService, CreateBindingRequest
+from management.role_binding.service import CreateBindingRequest, RoleBindingService
 from management.tenant_mapping.model import DefaultAccessType, TenantMapping
 from management.tenant_mapping.v2_activation import ensure_v2_write_activated
 from management.tenant_service import V2TenantBootstrapService
 from migration_tool.in_memory_tuples import (
-    InMemoryTuples,
     InMemoryRelationReplicator,
+    InMemoryTuples,
     all_of,
-    resource,
     relation,
-    subject,
+    resource,
     resource_type,
+    subject,
 )
-from api.models import Tenant
-from internal.utils import (
-    replicate_missing_binding_tuples,
-    clean_invalid_workspace_resource_definitions,
-    remove_unassigned_system_binding_mappings,
-    expire_orphaned_cross_account_requests,
-)
-from migration_tool.models import V2role, V2rolebinding, V2boundresource
+from migration_tool.models import V2boundresource, V2role, V2rolebinding
 from migration_tool.utils import create_relationship
-from rbac.settings import ROOT_SCOPE_PERMISSIONS, TENANT_SCOPE_PERMISSIONS
-from tests.management.role.test_dual_write import DualWriteTestCase
 from tests.identity_request import IdentityRequest
-from tests.util import assert_v2_tuples_consistent, assert_v1_v2_tuples_fully_consistent
-from tests.v2_util import seed_v2_role_from_v1, bootstrap_tenant_for_v2_test
+from tests.management.role.test_dual_write import DualWriteTestCase
+from tests.util import assert_v1_v2_tuples_fully_consistent
+from tests.v2_util import (
+    bootstrap_tenant_for_v2_test,
+    get_or_create_test_permission,
+    override_scopes,
+    seed_v2_role_from_v1,
+)
+
+from api.cross_access.inventory_api_dual_write_cross_access_handler import InventoryApiDualWriteCrossAccessHandler
+from api.cross_access.model import CrossAccountRequest
+from api.models import Tenant
 
 
 @override_settings(ATOMIC_RETRY_DISABLED=True, REPLICATION_TO_RELATION_ENABLED=True)
@@ -86,7 +90,7 @@ class ReplicateMissingBindingTuplesTest(TestCase):
         self.root_ws = bootstrap_result.root_workspace
         self.default_ws = bootstrap_result.default_workspace
 
-    @override_settings(ROOT_SCOPE_PERMISSIONS="test:resource:read")
+    @override_scopes(root="test:resource:read")
     @patch("management.inventory_replicator.outbox_replicator.OutboxReplicator.replicate")
     def test_replicate_missing_binding_tuples_for_specific_bindings(self, mock_replicate):
         """Test that function replicates all tuples for specific binding IDs."""
@@ -96,7 +100,7 @@ class ReplicateMissingBindingTuplesTest(TestCase):
 
         # Create a system role
         role = Role.objects.create(name="Test Role", system=True, tenant=self.public_tenant)
-        perm = Permission.objects.create(permission="test:resource:read", tenant=self.public_tenant)
+        perm = get_or_create_test_permission("test:resource:read")
         Access.objects.create(role=role, permission=perm, tenant=self.public_tenant)
 
         seed_v2_role_from_v1(role)
@@ -192,7 +196,7 @@ class ReplicateMissingBindingTuplesTest(TestCase):
 
         # Create a system role
         role = Role.objects.create(name="Test Role Idempotent", system=True, tenant=self.public_tenant)
-        perm = Permission.objects.create(permission="test:idempotent:read", tenant=self.public_tenant)
+        perm = get_or_create_test_permission("test:idempotent:read")
         Access.objects.create(role=role, permission=perm, tenant=self.public_tenant)
         seed_v2_role_from_v1(role)
 
@@ -225,6 +229,7 @@ class ReplicateMissingBindingTuplesTest(TestCase):
 
     @patch("management.inventory_replicator.outbox_replicator.OutboxReplicator.replicate")
     def test_replicate_v2_binding(self, mock_replicate):
+        seed_permissions()
         seed_roles()
 
         mock_replicate.side_effect = InMemoryRelationReplicator(self.tuples).replicate
@@ -323,6 +328,7 @@ class ReplicateMissingBindingTuplesTest(TestCase):
 
         # Ensure platform-default roles and groups exist, since we will not create default access RoleBindings if we
         # can't find them.
+        seed_permissions()
         seed_roles()
         seed_group()
 
@@ -332,7 +338,7 @@ class ReplicateMissingBindingTuplesTest(TestCase):
         group = Group.objects.create(name="a group", tenant=self.tenant)
 
         role = Role.objects.create(name="test role", system=True, tenant=self.public_tenant)
-        perm = Permission.objects.create(permission="app:resource:verb", tenant=self.public_tenant)
+        perm = get_or_create_test_permission("app:resource:verb")
         Access.objects.create(role=role, permission=perm, tenant=self.public_tenant)
 
         seed_v2_role_from_v1(role)
@@ -436,23 +442,11 @@ class CleanInvalidResourceDefinitionsTest(TestCase):
         role = Role.objects.create(name="Test Role Mixed Operations", system=False, tenant=self.tenant)
 
         # Permission 1: operation='in' (list value)
-        perm_in = Permission.objects.create(
-            permission="inventory:groups:read",
-            application="inventory",
-            resource_type="groups",
-            verb="read",
-            tenant=self.tenant,
-        )
+        perm_in = get_or_create_test_permission("inventory:groups:read")
         access_in = Access.objects.create(role=role, permission=perm_in, tenant=self.tenant)
 
         # Permission 2: operation='equal' (string value)
-        perm_equal = Permission.objects.create(
-            permission="inventory:groups:write",
-            application="inventory",
-            resource_type="groups",
-            verb="write",
-            tenant=self.tenant,
-        )
+        perm_equal = get_or_create_test_permission("inventory:groups:write")
         access_equal = Access.objects.create(role=role, permission=perm_equal, tenant=self.tenant)
 
         # Create RD with operation='in' and ONLY invalid workspace IDs (list)
@@ -515,13 +509,7 @@ class CleanInvalidResourceDefinitionsTest(TestCase):
         # Create a custom role
         role = Role.objects.create(name="Test Role Ungrouped", system=False, tenant=self.tenant)
 
-        perm = Permission.objects.create(
-            permission="inventory:groups:read",
-            application="inventory",
-            resource_type="groups",
-            verb="read",
-            tenant=self.tenant,
-        )
+        perm = get_or_create_test_permission("inventory:groups:read")
         access = Access.objects.create(role=role, permission=perm, tenant=self.tenant)
 
         # Create a valid workspace (use STANDARD type to avoid unique constraint)
@@ -571,13 +559,7 @@ class CleanInvalidResourceDefinitionsTest(TestCase):
         # Create a custom role
         role = Role.objects.create(name="Test Role Only Ungrouped", system=False, tenant=self.tenant)
 
-        perm = Permission.objects.create(
-            permission="inventory:groups:read",
-            application="inventory",
-            resource_type="groups",
-            verb="read",
-            tenant=self.tenant,
-        )
+        perm = get_or_create_test_permission("inventory:groups:read")
         access = Access.objects.create(role=role, permission=perm, tenant=self.tenant)
 
         # Create RD with only None and invalid UUIDs
@@ -625,13 +607,7 @@ class CleanInvalidResourceDefinitionsTest(TestCase):
         # Create a custom role
         role = Role.objects.create(name="Test Role Equal None", system=False, tenant=self.tenant)
 
-        perm = Permission.objects.create(
-            permission="inventory:groups:read",
-            application="inventory",
-            resource_type="groups",
-            verb="read",
-            tenant=self.tenant,
-        )
+        perm = get_or_create_test_permission("inventory:groups:read")
         access = Access.objects.create(role=role, permission=perm, tenant=self.tenant)
 
         # Create RD with operation='equal' and value=None (ungrouped workspace)
@@ -661,13 +637,7 @@ class CleanInvalidResourceDefinitionsTest(TestCase):
     def test_clean_fixes_int_id(self):
         role = Role.objects.create(name="Test Role Equal None", system=False, tenant=self.tenant)
 
-        perm = Permission.objects.create(
-            permission="inventory:groups:read",
-            application="inventory",
-            resource_type="groups",
-            verb="read",
-            tenant=self.tenant,
-        )
+        perm = get_or_create_test_permission("inventory:groups:read")
         access = Access.objects.create(role=role, permission=perm, tenant=self.tenant)
 
         # Create RD with operation='equal' and value=None (ungrouped workspace)
@@ -698,13 +668,7 @@ class CleanInvalidResourceDefinitionsTest(TestCase):
         # Create a custom role
         role = Role.objects.create(name="Test Role Dry Run", system=False, tenant=self.tenant)
 
-        perm = Permission.objects.create(
-            permission="inventory:groups:read",
-            application="inventory",
-            resource_type="groups",
-            verb="read",
-            tenant=self.tenant,
-        )
+        perm = get_or_create_test_permission("inventory:groups:read")
         access = Access.objects.create(role=role, permission=perm, tenant=self.tenant)
 
         # Create RD with invalid workspace IDs
@@ -758,13 +722,7 @@ class CleanInvalidResourceDefinitionsTest(TestCase):
     def test_ignore_v2_tenant(self):
         role = Role.objects.create(name="Test Role Equal None", system=False, tenant=self.tenant)
 
-        perm = Permission.objects.create(
-            permission="inventory:groups:read",
-            application="inventory",
-            resource_type="groups",
-            verb="read",
-            tenant=self.tenant,
-        )
+        perm = get_or_create_test_permission("inventory:groups:read")
         access = Access.objects.create(role=role, permission=perm, tenant=self.tenant)
 
         # Create RD with operation='equal' and value=None (ungrouped workspace)
@@ -821,7 +779,7 @@ class RemoveOrphanBindingMappingsTest(DualWriteTestCase):
     def _do_remove_empty(self):
         remove_unassigned_system_binding_mappings(InMemoryRelationReplicator(self.tuples))
 
-    @override_settings(ROOT_SCOPE_PERMISSIONS="", TENANT_SCOPE_PERMISSIONS="")
+    @override_scopes.all_default()
     def test_remove_simple(self):
         system_role, system_binding = self._create_empty_binding_mapping()
 
@@ -950,7 +908,7 @@ class ExpireOrphanCrossAccountRequests(DualWriteTestCase):
     def _do_expire(self):
         expire_orphaned_cross_account_requests(replicator=InMemoryRelationReplicator(self.tuples))
 
-    @override_settings(ROOT_SCOPE_PERMISSIONS="", TENANT_SCOPE_PERMISSIONS="")
+    @override_scopes.all_default()
     def test_expire_orphans(self):
         self.given_roles_assigned_to_group(self.group, [self.role])
 

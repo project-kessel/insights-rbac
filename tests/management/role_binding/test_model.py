@@ -19,8 +19,7 @@
 import uuid
 
 from django.db import IntegrityError, transaction
-
-from api.models import Tenant
+from management.inventory_replicator.types import ObjectReference, ObjectType, RelationTuple, SubjectReference
 from management.models import (
     Group,
     Permission,
@@ -29,9 +28,11 @@ from management.models import (
     RoleV2,
 )
 from management.principal.model import Principal
-from management.inventory_replicator.types import ObjectReference, ObjectType, RelationTuple, SubjectReference
 from management.role_binding.model import RoleBindingPrincipal
 from tests.identity_request import IdentityRequest
+from tests.v2_util import get_or_create_test_permission
+
+from api.models import Tenant
 
 
 class RoleBindingModelTests(IdentityRequest):
@@ -43,13 +44,7 @@ class RoleBindingModelTests(IdentityRequest):
 
         # Test role
         self.role = RoleV2.objects.create(name="test_role", tenant=self.tenant)
-
-        self.role.permissions.add(
-            Permission.objects.create(
-                tenant=Tenant.objects.get(tenant_name="public"),
-                permission="app:resource:verb",
-            )
-        )
+        self.role.permissions.add(get_or_create_test_permission("app:resource:verb"))
 
         # Test groups
         self.group1 = Group.objects.create(name="group1", tenant=self.tenant)

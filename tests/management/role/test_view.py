@@ -58,7 +58,7 @@ from rest_framework.test import APIClient
 from tests.core.test_kafka import copy_call_args
 from tests.identity_request import IdentityRequest
 from tests.util import assert_v1_v2_locally_consistent, assert_v1_v2_tuples_fully_consistent
-from tests.v2_util import bootstrap_tenant_for_v2_test
+from tests.v2_util import bootstrap_tenant_for_v2_test, get_or_create_test_permission, override_scopes
 
 from api.models import Tenant
 
@@ -267,15 +267,15 @@ class RoleViewsetTests(IdentityRequest):
         self.policyTwo.roles.add(self.platformAdminRole)
         self.policyTwo.save()
 
-        self.permission = Permission.objects.create(permission="app:*:*", tenant=self.tenant)
-        self.permission2 = Permission.objects.create(permission="app2:*:*", tenant=self.tenant)
-        self.permission3 = Permission.objects.create(permission="app:*:read", tenant=self.tenant)
+        self.permission = get_or_create_test_permission("app:*:*")
+        self.permission2 = get_or_create_test_permission("app2:*:*")
+        self.permission3 = get_or_create_test_permission("app:*:read")
         self.permission.permissions.add(self.permission3)
         self.access = Access.objects.create(permission=self.permission, role=self.defRole, tenant=self.tenant)
         self.access2 = Access.objects.create(permission=self.permission2, role=self.defRole, tenant=self.tenant)
 
         self.access3 = Access.objects.create(permission=self.permission2, role=self.sysRole, tenant=self.tenant)
-        Permission.objects.create(permission="cost-management:*:*", tenant=self.tenant)
+        get_or_create_test_permission("cost-management:*:*")
         self.root_workspace, _ = Workspace.objects.get_or_create(
             tenant=self.tenant,
             type=Workspace.Types.ROOT,
@@ -771,12 +771,8 @@ class RoleViewsetTests(IdentityRequest):
     @override_settings(V1_ROLE_PERMISSION_BLOCK_LIST=["test_app:resource:blocked_action"])
     def test_read_role_access_filters_blocked_permissions(self):
         """Test that blocked permissions are filtered from role access endpoint."""
-        blocked_permission = Permission.objects.create(
-            permission="test_app:resource:blocked_action", tenant=self.tenant
-        )
-        allowed_permission = Permission.objects.create(
-            permission="test_app:resource:allowed_action", tenant=self.tenant
-        )
+        blocked_permission = get_or_create_test_permission("test_app:resource:blocked_action")
+        allowed_permission = get_or_create_test_permission("test_app:resource:allowed_action")
 
         role = Role.objects.create(name="test_role_block_list", tenant=self.tenant)
         Access.objects.create(role=role, permission=blocked_permission, tenant=self.tenant)
@@ -1688,9 +1684,8 @@ class RoleViewsetTests(IdentityRequest):
     @override_settings(
         ROLE_CREATE_ALLOW_LIST="compliance,inventory",
         REPLICATION_TO_RELATION_ENABLED=True,
-        ROOT_SCOPE_PERMISSIONS="inventory:*:*",
-        TENANT_SCOPE_PERMISSIONS="",
     )
+    @override_scopes(root="inventory:*:*", tenant="")
     @patch("management.inventory_replicator.outbox_replicator.OutboxReplicator.replicate")
     def test_update_role_scoped(self, replicate):
         """Test that updating a role properly updates its scope."""
@@ -1698,8 +1693,8 @@ class RoleViewsetTests(IdentityRequest):
         replicate.side_effect = InMemoryRelationReplicator(tuples).replicate
 
         # Set up
-        Permission.objects.create(permission="compliance:policy:read", tenant=self.public_tenant)
-        Permission.objects.create(permission="inventory:groups:read", tenant=self.public_tenant)
+        get_or_create_test_permission("compliance:policy:read")
+        get_or_create_test_permission("inventory:groups:read")
 
         role_name = "test_update_role"
         access_data = [{"permission": "compliance:policy:read", "resourceDefinitions": []}]
@@ -1780,8 +1775,8 @@ class RoleViewsetTests(IdentityRequest):
         replicator = InMemoryRelationReplicator(tuples)
         replicate.side_effect = replicator.replicate
         # Set up
-        Permission.objects.create(permission="inventory:groups:*", tenant=self.public_tenant)
-        Permission.objects.create(permission="inventory:groups:read", tenant=self.public_tenant)
+        get_or_create_test_permission("inventory:groups:*")
+        get_or_create_test_permission("inventory:groups:read")
         standard_ws = Workspace.objects.create(
             name="Test Workspace", tenant=self.tenant, parent=self.default_workspace
         )
@@ -2375,13 +2370,7 @@ class RoleViewsetTests(IdentityRequest):
     def test_create_role_with_invalid_equals_operation(self):
         """Test that we cannot create a role when a List value is paired with the 'equal' operation."""
         role_name = "roleFail"
-        Permission.objects.create(
-            application="someApp",
-            resource_type="*",
-            verb="*",
-            permission="someApp:*:*",
-            tenant=self.tenant,
-        )
+        get_or_create_test_permission("someApp:*:*")
         access_data = [
             {
                 "permission": "someApp:*:*",
@@ -2433,8 +2422,8 @@ class RoleViewsetTests(IdentityRequest):
         replicator = InMemoryRelationReplicator(tuples)
         replicate.side_effect = replicator.replicate
         # Set up
-        Permission.objects.create(permission="inventory:groups:*", tenant=self.public_tenant)
-        Permission.objects.create(permission="inventory:groups:read", tenant=self.public_tenant)
+        get_or_create_test_permission("inventory:groups:*")
+        get_or_create_test_permission("inventory:groups:read")
         standard_ws = Workspace.objects.create(
             name="Test Workspace", tenant=self.tenant, parent=self.default_workspace
         )
@@ -2497,7 +2486,7 @@ class RoleViewsetTests(IdentityRequest):
     def test_retrieving_role_replaces_null_value(self, ff_is_remove_null_value_enabled: Mock):
         """Test that we can replace the null value in resource definition when retrieving role."""
         role_name = "test-role"
-        Permission.objects.create(permission="inventory:*:*", tenant=self.tenant)
+        get_or_create_test_permission("inventory:*:*")
         access_data = [
             {
                 "permission": "inventory:*:*",
@@ -2549,7 +2538,7 @@ class RoleViewsetTests(IdentityRequest):
         )
 
         # Create permission and access for the test role
-        test_permission = Permission.objects.create(permission="test:*:*", tenant=self.public_tenant)
+        test_permission = get_or_create_test_permission("test:*:*")
         Access.objects.create(permission=test_permission, role=test_role, tenant=self.public_tenant)
 
         # Ensure public default group exists, or create it
@@ -2753,13 +2742,7 @@ class RoleViewNonAdminTests(IdentityRequest):
     def _create_group_with_user_access_admin_role(tenant):
         """Create a group with a 'User Access administrator' role."""
         # Create a group with 'User Access administrator' role
-        rbac_admin_permission = Permission.objects.create(
-            application="rbac",
-            permission="rbac:*:*",
-            resource_type="*",
-            verb="*",
-            tenant=tenant,
-        )
+        rbac_admin_permission = get_or_create_test_permission("rbac:*:*")
         user_access_administrator_role = Role.objects.create(
             admin_default=True,
             description="User Access administrator role description",
@@ -2967,7 +2950,7 @@ class RoleViewNonAdminTests(IdentityRequest):
         group_with_UA_admin = self._create_group_with_user_access_admin_role(self.tenant)
         group_with_UA_admin.principals.add(self.user_based_principal, self.service_account_principal)
 
-        Permission.objects.create(permission="rbac:principal:read", tenant=self.tenant)
+        get_or_create_test_permission("rbac:principal:read")
         permissions_count = len(Permission.objects.all())
 
         client = APIClient()
@@ -3058,13 +3041,7 @@ class RoleWorkspaceValidationTests(IdentityRequest):
         )
 
         # Create a permission for testing
-        self.test_permission = Permission.objects.create(
-            application="inventory",
-            resource_type="groups",
-            verb="read",
-            permission="inventory:groups:read",
-            tenant=self.tenant1,
-        )
+        self.test_permission = get_or_create_test_permission("inventory:groups:read")
 
         # Mock user with org_id
         self.request_user_mock = Mock()
@@ -3163,8 +3140,8 @@ class RoleWorkspaceValidationTests(IdentityRequest):
 
         self.request_mock.data = request_data
 
-        from rest_framework import serializers
         from management.role.view import RoleViewSet
+        from rest_framework import serializers
 
         viewset = RoleViewSet()
 
@@ -3207,8 +3184,8 @@ class RoleWorkspaceValidationTests(IdentityRequest):
 
         self.request_mock.data = request_data
 
-        from rest_framework import serializers
         from management.role.view import RoleViewSet
+        from rest_framework import serializers
 
         viewset = RoleViewSet()
 
@@ -3258,10 +3235,7 @@ class RoleWorkspaceValidationTests(IdentityRequest):
 
     def test_workspace_validation_non_inventory_app_fails(self):
         """Test that non-inventory applications skip workspace validation."""
-        # Create permission for different app
-        Permission.objects.create(
-            application="app", resource_type="groups", verb="read", permission="app:groups:read", tenant=self.tenant1
-        )
+        get_or_create_test_permission("app:groups:read")
 
         request_data = {
             "name": "test_role",
@@ -3283,8 +3257,8 @@ class RoleWorkspaceValidationTests(IdentityRequest):
 
         self.request_mock.data = request_data
 
-        from rest_framework import serializers
         from management.role.view import RoleViewSet
+        from rest_framework import serializers
 
         viewset = RoleViewSet()
 
@@ -3329,8 +3303,8 @@ class RoleWorkspaceValidationTests(IdentityRequest):
 
         self.request_mock.data = request_data
 
-        from rest_framework import serializers
         from management.role.view import RoleViewSet
+        from rest_framework import serializers
 
         viewset = RoleViewSet()
 
@@ -3379,8 +3353,8 @@ class RoleWorkspaceValidationTests(IdentityRequest):
 
         self.request_mock.data = request_data
 
-        from rest_framework import serializers
         from management.role.view import RoleViewSet
+        from rest_framework import serializers
 
         viewset = RoleViewSet()
 
@@ -3446,8 +3420,8 @@ class RoleWorkspaceValidationTests(IdentityRequest):
 
         self.request_mock.data = request_data
 
-        from rest_framework import serializers
         from management.role.view import RoleViewSet
+        from rest_framework import serializers
 
         viewset = RoleViewSet()
 
