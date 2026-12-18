@@ -208,7 +208,7 @@ class PermissionV2ViewsetTests(IdentityRequest):
             org_id="99999",
             ready=True,
         )
-        get_or_create_test_permission("other:secret:read")
+        other_perm = get_or_create_test_permission("other:secret:read", tenant=other_tenant)
 
         response = self.client.get(self.list_url, **self.headers)
 
@@ -217,4 +217,5 @@ class PermissionV2ViewsetTests(IdentityRequest):
         self.assertIn("other:secret:read", permissions)
         self.assertEqual(len(response.data["data"]), 5)
 
+        other_perm.delete()
         other_tenant.delete()
