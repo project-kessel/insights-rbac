@@ -34,8 +34,9 @@ from management.inventory_replicator.types import RelationTuple
 from management.models import Workspace
 from management.permission.scope_service import (
     CONCRETE_SCOPES,
-    ImplicitResourceService,
     TenantScopeResources,
+    VersionedImplicitResourceService,
+    implicit_resource_service_or_default,
 )
 from management.principal.model import Principal
 from management.role.model import BindingMapping, Role
@@ -55,14 +56,14 @@ class InventoryApiDualWriteGroupHandler(InventoryApiDualWriteSubjectHandler):
     group: Group
     _expected_empty_relation_reason = None
     _policy_service: GlobalPolicyIdService
-    _resource_service: ImplicitResourceService
+    _resource_service: VersionedImplicitResourceService
 
     def __init__(
         self,
         group,
         event_type: ReplicationEventType,
         replicator: Optional[InventoryReplicator] = None,
-        resource_service: Optional[ImplicitResourceService] = None,
+        resource_service: Optional[VersionedImplicitResourceService] = None,
     ):
         """Initialize InventoryApiDualWriteGroupHandler."""
         if not self.replication_enabled():
@@ -75,11 +76,7 @@ class InventoryApiDualWriteGroupHandler(InventoryApiDualWriteSubjectHandler):
             self._public_tenant: Optional[Tenant] = None
             self._tenant_mapping = None
             self._policy_service = GlobalPolicyIdService.shared()
-
-            if resource_service is not None:
-                self._resource_service = resource_service
-            else:
-                self._resource_service = ImplicitResourceService.from_settings()
+            self._resource_service = implicit_resource_service_or_default(resource_service)
 
             tenant = Tenant.objects.get(id=self.group.tenant_id)
             default_workspace = Workspace.objects.default(tenant=tenant)
@@ -192,6 +189,8 @@ class InventoryApiDualWriteGroupHandler(InventoryApiDualWriteSubjectHandler):
             to_add = mapping.assign_group_to_bindings(str(self.group.uuid))
             if to_add:
                 self.relations_to_add.append(to_add)
+
+        self._resource_service.acquire_db_lock()
 
         # Go through current roles, and, for each binding:
         # * Remove all of this subject

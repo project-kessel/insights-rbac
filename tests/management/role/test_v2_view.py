@@ -28,10 +28,9 @@ from django.urls import clear_url_caches, reverse
 from django.utils.dateparse import parse_datetime
 from management import v2_urls
 from management.audit_log.model import AuditLog
-from management.inventory_replicator.noop_replicator import NoopReplicator
 from management.inventory_replicator.outbox_replicator import OutboxReplicator
 from management.models import Permission, Workspace
-from management.permission.scope_service import ImplicitResourceService, PermissionScopeCache, permission_scope_cache
+from management.permission.scope_service import permission_scope_cache
 from management.problem_details import ProblemType
 from management.role.definer import seed_permissions, seed_roles
 from management.role.v2_model import CustomRoleV2, PlatformRoleV2, RoleV2, SeededRoleV2
@@ -48,22 +47,11 @@ from tests.v2_util import (
     bootstrap_tenant_for_v2_test,
     get_or_create_test_permission,
     is_problem_details_response,
+    override_scopes,
 )
 
 from api.models import Tenant
 from rbac import urls
-
-CACHE_PATCH_TARGET = "management.role.v2_util.permission_scope_cache"
-
-
-def _scope_cache(tenant_perms="", root_perms="", default_perms=""):
-    """Build a PermissionScopeCache backed by a test ImplicitResourceService."""
-    scope_service = ImplicitResourceService(
-        tenant_scope_permissions=[p.strip() for p in tenant_perms.split(",") if p.strip()],
-        root_scope_permissions=[p.strip() for p in root_perms.split(",") if p.strip()],
-        default_scope_permissions=[p.strip() for p in default_perms.split(",") if p.strip()],
-    )
-    return PermissionScopeCache(scope_service)
 
 
 @override_settings(V2_APIS_ENABLED=True, ATOMIC_RETRY_DISABLED=True)
@@ -960,7 +948,7 @@ class RoleV2ViewSetTests(IdentityRequest):
     # Tests for GET /api/v2/roles/?resource_type=... (list with resource_type)
     # ==========================================================================
 
-    @patch(CACHE_PATCH_TARGET, _scope_cache(tenant_perms="tenant_app:*:*", root_perms="root_app:*:*"))
+    @override_scopes(tenant="tenant_app:*:*", root="root_app:*:*")
     def test_list_roles_filter_by_resource_type_tenant(self):
         """Test that resource_type=tenant returns only tenant-scoped roles."""
         tenant_perm = get_or_create_test_permission("tenant_app:res:read")
@@ -975,7 +963,7 @@ class RoleV2ViewSetTests(IdentityRequest):
         self.assertIn("tenant_role", names)
         self.assertNotIn("test_role", names)
 
-    @patch(CACHE_PATCH_TARGET, _scope_cache(tenant_perms="tenant_app:*:*", root_perms="root_app:*:*"))
+    @override_scopes(tenant="tenant_app:*:*", root="root_app:*:*")
     def test_list_roles_filter_by_resource_type_workspace(self):
         """Test that resource_type=workspace (no resource_id) returns only DEFAULT-scoped roles."""
         tenant_perm = get_or_create_test_permission("tenant_app:res:read")
@@ -990,7 +978,7 @@ class RoleV2ViewSetTests(IdentityRequest):
         self.assertIn("test_role", names)
         self.assertNotIn("tenant_role", names)
 
-    @patch(CACHE_PATCH_TARGET, _scope_cache(tenant_perms="tenant_app:*:*"))
+    @override_scopes(tenant="tenant_app:*:*")
     def test_list_roles_filter_includes_mixed_scope_for_workspace(self):
         """A role with both default and tenant permissions should be included for resource_type=workspace."""
         tenant_perm = get_or_create_test_permission("tenant_app:res:read")
@@ -1003,7 +991,7 @@ class RoleV2ViewSetTests(IdentityRequest):
         names = {r["name"] for r in response.data["data"]}
         self.assertIn("mixed_role", names)
 
-    @patch(CACHE_PATCH_TARGET, _scope_cache(tenant_perms="tenant_app:*:*", root_perms="root_app:*:*"))
+    @override_scopes(tenant="tenant_app:*:*", root="root_app:*:*")
     def test_list_roles_resource_type_workspace_root_resource_id_only_root_scoped(self):
         """resource_id=root workspace UUID lists only roles whose highest scope is ROOT."""
         root_perm = get_or_create_test_permission("root_app:res:read")
@@ -1022,7 +1010,7 @@ class RoleV2ViewSetTests(IdentityRequest):
         self.assertNotIn("def_only", names)
         self.assertNotIn("test_role", names)
 
-    @patch(CACHE_PATCH_TARGET, _scope_cache(tenant_perms="tenant_app:*:*", root_perms="root_app:*:*"))
+    @override_scopes(tenant="tenant_app:*:*", root="root_app:*:*")
     def test_list_roles_resource_type_workspace_default_resource_id_only_default_scoped(self):
         """resource_id=default (or any non-root) workspace lists only DEFAULT-scoped roles."""
         root_perm = get_or_create_test_permission("root_app:res:read")
@@ -1047,7 +1035,7 @@ class RoleV2ViewSetTests(IdentityRequest):
         response = self.client.get(url, **self.headers)
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
 
-    @patch(CACHE_PATCH_TARGET, _scope_cache(tenant_perms="tenant_app:*:*"))
+    @override_scopes(tenant="tenant_app:*:*")
     def test_list_roles_tenant_resource_id_accepted(self):
         """Tenant resource_id (domain/org_id) is accepted for resource_type=tenant."""
         tenant_perm = get_or_create_test_permission("tenant_app:res:read")
@@ -1062,10 +1050,7 @@ class RoleV2ViewSetTests(IdentityRequest):
         names = {r["name"] for r in response.data["data"]}
         self.assertIn("tenant_role", names)
 
-    @patch(
-        CACHE_PATCH_TARGET,
-        _scope_cache(tenant_perms="tenant_app:*:*", default_perms="inventory:hosts:read"),
-    )
+    @override_scopes(tenant="tenant_app:*:*", default="inventory:hosts:read")
     def test_list_roles_resource_type_tenant_includes_custom_tenant_scoped_role(self):
         """resource_type=tenant returns custom roles whose highest scope is tenant."""
         tenant_perm = get_or_create_test_permission("tenant_app:res:read")
@@ -1091,7 +1076,7 @@ class RoleV2ViewSetTests(IdentityRequest):
         self.assertIn("custom_tenant_role", names)
         self.assertNotIn("custom_workspace_role", names)
 
-    @patch(CACHE_PATCH_TARGET, _scope_cache(tenant_perms="tenant_app:*:*"))
+    @override_scopes(tenant="tenant_app:*:*")
     def test_list_roles_resource_tenant_org_id_accepted(self):
         """resource.tenant.org_id resolves to tenant resource_id like role bindings."""
         tenant_perm = get_or_create_test_permission("tenant_app:res:read")
@@ -1105,7 +1090,7 @@ class RoleV2ViewSetTests(IdentityRequest):
         names = {r["name"] for r in response.data["data"]}
         self.assertIn("tenant_role", names)
 
-    @patch(CACHE_PATCH_TARGET, _scope_cache())
+    @override_scopes.all_default()
     def test_list_roles_resource_id_unknown_workspace_returns_empty(self):
         """resource_id with no matching workspace for the tenant returns an empty list."""
         unknown = uuid.uuid4()
@@ -1114,7 +1099,7 @@ class RoleV2ViewSetTests(IdentityRequest):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data["data"], [])
 
-    @patch(CACHE_PATCH_TARGET, _scope_cache(tenant_perms="tenant_app:*:*", root_perms="root_app:*:*"))
+    @override_scopes(tenant="tenant_app:*:*", root="root_app:*:*")
     def test_list_roles_without_resource_type_returns_all_scopes(self):
         """Test that omitting resource_type returns roles from all scopes."""
         tenant_perm = get_or_create_test_permission("tenant_app:res:read")
@@ -1143,7 +1128,7 @@ class RoleV2ViewSetTests(IdentityRequest):
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
 
-    @patch(CACHE_PATCH_TARGET, _scope_cache())
+    @override_scopes.all_default()
     def test_list_roles_unknown_resource_type_returns_empty(self):
         """Test that an unrecognized resource_type returns an empty list."""
         url = f"{self.url}?resource_type=unknown_type"
@@ -1152,7 +1137,7 @@ class RoleV2ViewSetTests(IdentityRequest):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data["data"], [])
 
-    @patch(CACHE_PATCH_TARGET, _scope_cache(tenant_perms="tenant_app:*:*"))
+    @override_scopes(tenant="tenant_app:*:*")
     def test_list_roles_resource_type_combined_with_name(self):
         """Test that resource_type and name filters can be combined."""
         tenant_perm = get_or_create_test_permission("tenant_app:res:read")

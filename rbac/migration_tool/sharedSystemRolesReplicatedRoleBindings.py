@@ -25,7 +25,10 @@ from django.db.models import F
 from feature_flags import FEATURE_FLAGS
 from management.models import BindingMapping, Workspace
 from management.permission.model import Permission
-from management.permission.scope_service import ImplicitResourceService, Scope
+from management.permission.scope_service import (
+    ImplicitResourceService,
+    Scope,
+)
 from management.role.model import Role
 from management.role.v2_model import CustomRoleV2, RoleV2
 from management.role_binding.model import RoleBinding, RoleBindingGroup
@@ -159,6 +162,7 @@ def v1_role_to_v2_bindings(
     resource_for_scope: ScopeBoundResourceResolver,
     existing_role_bindings: Iterable[BindingMapping],
     existing_v2_roles: Iterable[CustomRoleV2],
+    resource_service: ImplicitResourceService,
 ) -> MigrateCustomRoleResult:
     """Convert a V1 role to a set of V2 role bindings.
 
@@ -172,8 +176,6 @@ def v1_role_to_v2_bindings(
         get_workspace_ids_from_resource_definition,
     )
 
-    _scope_service = ImplicitResourceService.from_settings()
-
     is_ocm_role = (v1_role.external_tenant_name() or "").lower() == "ocm"
     _default_ws_id: Optional[str] = None
     if is_ocm_role:
@@ -184,8 +186,14 @@ def v1_role_to_v2_bindings(
 
     perm_groupings: _PermissionGroupings = {}
 
+    accesses = list(v1_role.access.all())
+
+    scopes_by_permission = resource_service.all_scopes_for_permissions(
+        [access.permission.permission for access in accesses]
+    )
+
     # Group V2 permissions by target resource
-    for access in v1_role.access.all():
+    for access in accesses:
         permission: Permission = access.permission
 
         default = True
@@ -246,7 +254,7 @@ def v1_role_to_v2_bindings(
                     collection=set,
                 )
         if default:
-            for scope in _scope_service.all_scopes_for_permission(permission.permission):
+            for scope in scopes_by_permission[permission.permission]:
                 for resolved in resource_for_scope(scope):
                     if (
                         is_ocm_role

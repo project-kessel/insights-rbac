@@ -41,6 +41,7 @@ from management.permission.scope_service import (
     CONCRETE_SCOPES,
     SCOPE_DISPLAY_NAME,
     Scope,
+    default_implicit_resource_service,
     resolve_workspace_scope,
     scope_for_resource,
 )
@@ -321,6 +322,8 @@ class RoleBindingService:
 
         for resource_type, resource_id in {(r.resource_type, r.resource_id) for r in requests}:
             self._validate_resource(resource_type, resource_id)
+
+        default_implicit_resource_service.acquire_db_lock()
 
         scope_groups: dict[tuple[str, str], dict[str, RoleV2]] = {}
         for req in requests:
@@ -1073,6 +1076,8 @@ class RoleBindingService:
         """
         self._validate_resource(resource_type, resource_id)
         ensure_v2_write_activated(self.tenant)
+
+        default_implicit_resource_service.acquire_db_lock()
 
         roles = self._get_roles(role_ids)
         self._validate_role_scopes(roles, resource_type, resource_id)

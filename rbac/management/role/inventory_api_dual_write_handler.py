@@ -23,6 +23,7 @@ from abc import ABC
 from typing import Any, Iterable, Optional
 
 from django.conf import settings
+from django.db import transaction
 from django.db.models import Model
 from management.group.platform import DefaultGroupNotAvailableError, GlobalPolicyIdService
 from management.inventory_replicator.inventory_replicator import (
@@ -37,7 +38,13 @@ from management.inventory_replicator.noop_replicator import NoopReplicator
 from management.inventory_replicator.outbox_replicator import OutboxReplicator
 from management.inventory_replicator.types import RelationTuple
 from management.models import Workspace
-from management.permission.scope_service import CONCRETE_SCOPES, ImplicitResourceService, bound_model_for_scope
+from management.permission.scope_service import (
+    CONCRETE_SCOPES,
+    VersionedImplicitResourceService,
+    bound_model_for_scope,
+    default_implicit_resource_service,
+    implicit_resource_service_or_default,
+)
 from management.role.model import BindingMapping, Role
 from management.role.platform import (
     admin_platform_parent_scopes_for_seeded_system_role,
@@ -103,10 +110,15 @@ class SeedingInventoryApiDualWriteHandler(BaseInventoryApiDualWriteHandler):
 
     _public_tenant: Optional[Tenant] = None
 
-    def __init__(self, role: Role, replicator: Optional[InventoryReplicator] = None):
+    def __init__(
+        self,
+        role: Role,
+        replicator: Optional[InventoryReplicator] = None,
+        implicit_resource_service: Optional[VersionedImplicitResourceService] = None,
+    ):
         """Initialize SeedingInventoryApiDualWriteHandler."""
         super().__init__(replicator)
-        self.implicit_resource_service = ImplicitResourceService.from_settings()
+        self.implicit_resource_service = implicit_resource_service_or_default(implicit_resource_service)
         self.role = role
 
         if not role.system:
@@ -185,6 +197,7 @@ class SeedingInventoryApiDualWriteHandler(BaseInventoryApiDualWriteHandler):
             self.role.name,
         )
 
+    @transaction.atomic
     def _check_create_admin_platform_relation(self, role, *, for_removal: bool):
         """
         Check system role and create admin and platform system role parent-child relationship.
@@ -196,6 +209,8 @@ class SeedingInventoryApiDualWriteHandler(BaseInventoryApiDualWriteHandler):
             binding_scopes = set(CONCRETE_SCOPES)
             admin_scopes = binding_scopes
         else:
+            self.implicit_resource_service.acquire_db_lock()
+
             binding_scopes = set(self.implicit_resource_service.binding_scopes_for_role(role))
             admin_scopes = set(admin_platform_parent_scopes_for_seeded_system_role(role.name, binding_scopes))
 
@@ -370,7 +385,7 @@ class InventoryApiDualWriteHandler(BaseInventoryApiDualWriteHandler):
             self.root_workspace = Workspace.objects.root(tenant=binding_tenant)
             self.default_workspace = Workspace.objects.default(tenant=binding_tenant)
 
-            self.resource_service = ImplicitResourceService.from_settings()
+            self.resource_service = default_implicit_resource_service
 
             assert_v1_write_allowed(self.tenant)
         except Exception as e:
@@ -408,6 +423,7 @@ class InventoryApiDualWriteHandler(BaseInventoryApiDualWriteHandler):
         except Exception as e:
             raise_dual_write_exception(e, context="Failed to generate relations for v2 role & role bindings")
 
+    @transaction.atomic
     def replicate_new_or_updated_role(self, role):
         """Generate replication event to outbox table."""
         if not self.replication_enabled():
@@ -473,7 +489,9 @@ class InventoryApiDualWriteHandler(BaseInventoryApiDualWriteHandler):
         try:
             logger.info("[Dual Write] Generate new relations from role(%s): '%s'", self.role.uuid, self.role.name)
 
+            self.resource_service.acquire_db_lock()
             binding_scopes = self.resource_service.binding_scopes_for_role(self.role)
+
             resource_map = with_workspace_scope_inheritance(
                 {
                     scope: V2boundresource.for_model(
@@ -493,6 +511,7 @@ class InventoryApiDualWriteHandler(BaseInventoryApiDualWriteHandler):
                 resource_for_scope=bound_resource_resolver_from_map(resource_map),
                 current_bindings=self.binding_mappings.values(),
                 current_v2_roles=self.v2_roles.values(),
+                resource_service=self.resource_service,
             )
 
             # Deduplicate role-to-principal permission tuples which are expected when

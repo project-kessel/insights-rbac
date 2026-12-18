@@ -1,7 +1,8 @@
-from typing import Callable, Optional, Self
+from typing import Callable, Iterable, Optional, Self
 
 from django.db import transaction
-from django.test.utils import TestContextDecorator, override_settings
+from django.test import override_settings
+from django.test.utils import TestContextDecorator
 from management.group.platform import GlobalPolicyIdService
 from management.inventory_replicator.inventory_replicator import (
     InventoryReplicator,
@@ -11,7 +12,10 @@ from management.inventory_replicator.inventory_replicator import (
 )
 from management.inventory_replicator.noop_replicator import NoopReplicator
 from management.models import Permission, Role
+from management.permission.scope_model import GlobalScopeState
+from management.permission.scope_service import ConfiguredImplicitResourceService
 from management.problem_details import STATUS_PROBLEM_TYPES, ProblemType
+from management.role.definer import update_permission_scope_state
 from management.role.v2_model import SeededRoleV2
 from management.tenant_service import V2TenantBootstrapService
 from management.tenant_service.tenant_service import BootstrappedTenant
@@ -47,9 +51,25 @@ def seed_v2_role_from_v1(role: Role) -> SeededRoleV2:
     return v2_role
 
 
+def update_permission_scope_states_from_settings(permissions: Iterable[Permission]):
+    """Update the PermissionScopeStates for the provided permissions based on the current scope settings."""
+    with transaction.atomic():
+        settings_service = ConfiguredImplicitResourceService.from_settings()
+
+        new_version = GlobalScopeState.get_latest_version(for_update=True) + 1
+        GlobalScopeState.set_latest_version(new_version)
+
+        for permission in set(permissions):
+            update_permission_scope_state(
+                permission=permission,
+                new_scope_version=new_version,
+                resource_service=settings_service,
+            )
+
+
 class override_scopes(TestContextDecorator):
     """
-    Helper for overriding permission scope settings.
+    Helper for overriding permission scope settings and scope states.
 
     Can be used as a class or function decorator or as a context manager.
     """
@@ -71,8 +91,17 @@ class override_scopes(TestContextDecorator):
     def enable(self):
         self._settings_manager.enable()
 
+        try:
+            update_permission_scope_states_from_settings(Permission.objects.all())
+        except Exception:
+            self._settings_manager.disable()
+            raise
+
     def disable(self):
-        return self._settings_manager.disable()
+        result = self._settings_manager.disable()
+        update_permission_scope_states_from_settings(Permission.objects.all())
+
+        return result
 
 
 def get_or_create_test_permission(permission: str, tenant: Optional[Tenant] = None) -> Permission:
@@ -84,6 +113,7 @@ def get_or_create_test_permission(permission: str, tenant: Optional[Tenant] = No
         permission_obj.tenant = tenant
         permission_obj.save()
 
+    update_permission_scope_states_from_settings([permission_obj])
     return permission_obj
 
 

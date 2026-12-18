@@ -23,7 +23,7 @@ from typing import Iterable, Optional
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.db import IntegrityError
+from django.db import IntegrityError, transaction
 from django.db.models import QuerySet
 from management.atomic_transactions import atomic
 from management.exceptions import NotFoundError, RequiredFieldError
@@ -97,6 +97,8 @@ class RoleV2Service:
         """Initialize the service."""
         self.tenant = tenant
         self.permission_service = PermissionService()
+        self._resource_service = default_implicit_resource_service
+
         if settings.REPLICATION_TO_RELATION_ENABLED:
             self._replicator = replicator if replicator is not None else OutboxReplicator()
         else:
@@ -132,22 +134,23 @@ class RoleV2Service:
                     + ", ".join(bad_apps)
                 )
 
-        scope_sets: dict[str, set[Scope]] = {}
+        self._resource_service.acquire_db_lock()
 
-        for p in permissions:
-            scopes = default_implicit_resource_service.all_scopes_for_permission(p.permission)
+        raw_scopes_by_permission = self._resource_service.all_scopes_for_permissions(
+            [p.permission for p in permissions]
+        ).items()
 
-            if scopes != {Scope.ALL}:
-                scopes.discard(Scope.ALL)
-                scope_sets[p.permission] = scopes
+        relevant_scopes_by_permission: dict[str, set[Scope]] = {
+            p: scopes - {Scope.ALL} for p, scopes in raw_scopes_by_permission if scopes != {Scope.ALL}
+        }
 
-        if len(scope_sets) > 0:
-            common_scopes = set(Scope).intersection(*scope_sets.values())
+        if len(relevant_scopes_by_permission) > 0:
+            common_scopes = set(Scope).intersection(*relevant_scopes_by_permission.values())
 
             if not common_scopes:
                 details = "; ".join(
-                    f"{perm}: {[SCOPE_DISPLAY_NAME[scope] for scope in scope_sets[perm]]}"
-                    for perm in sorted(scope_sets.keys())
+                    f"{perm}: {[SCOPE_DISPLAY_NAME[scope] for scope in relevant_scopes_by_permission[perm]]}"
+                    for perm in sorted(relevant_scopes_by_permission.keys())
                 )
 
                 raise InvalidRolePermissionsError(
@@ -287,6 +290,7 @@ class RoleV2Service:
             logger.exception("Database error updating role '%s'", name)
             raise RoleDatabaseError()
 
+    @transaction.atomic
     def list(self, params: dict) -> QuerySet:
         """Get a list of roles for the tenant, including seeded roles from the public tenant.
 

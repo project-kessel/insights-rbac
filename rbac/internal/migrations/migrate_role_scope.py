@@ -23,12 +23,14 @@ import logging
 from typing import Callable, Optional
 
 from django.conf import settings
-from django.db import OperationalError
 from management.atomic_transactions import atomic_block, atomic_with_retry
 from management.group.model import Group
-from management.permission.scope_service import ImplicitResourceService
+from management.inventory_replicator.inventory_replicator import InventoryReplicator
 from management.inventory_replicator.outbox_replicator import OutboxReplicator
-from management.inventory_replicator.inventory_replicator import DualWriteException, InventoryReplicator
+from management.permission.scope_service import (
+    VersionedImplicitResourceService,
+    default_implicit_resource_service,
+)
 from management.role.model import Role, RoleScopeState
 from migration_tool.migrate_binding_scope import (
     migrate_car_bindings,
@@ -56,7 +58,7 @@ class _CheckResult:
 
 def _check_migration(
     role: Role,
-    resource_service: ImplicitResourceService,
+    resource_service: VersionedImplicitResourceService,
     expected_version: Optional[int],
 ) -> _CheckResult:
     """
@@ -76,7 +78,9 @@ def _check_migration(
     if not role.system:
         raise AssertionError(f"System role became a non-system role: {role.name!r}")
 
-    scope_state: RoleScopeState = RoleScopeState.objects.filter(role=role).first()
+    resource_service.acquire_db_lock()
+
+    scope_state: RoleScopeState | None = RoleScopeState.objects.filter(role=role).first()
     expected_scopes = resource_service.binding_scopes_for_role(role)
 
     if scope_state is None:
@@ -122,7 +126,7 @@ class _MigrateContext:
 
     role: Role
     replicator: InventoryReplicator
-    resource_service: ImplicitResourceService
+    resource_service: VersionedImplicitResourceService
     expected_state_version: int
 
     def __post_init__(self):
@@ -174,7 +178,7 @@ def migrate_role_scope_if_changed(v1_role: Role, replicator: Optional[InventoryR
     if not v1_role.system:
         raise ValueError(f"Expected system role, but got pk={v1_role.pk!r}")
 
-    resource_service = ImplicitResourceService.from_settings()
+    resource_service = default_implicit_resource_service
 
     with atomic_block():
         initial_check = _check_migration(role=v1_role, resource_service=resource_service, expected_version=None)

@@ -24,7 +24,10 @@ from management.exceptions import NotFoundError, RequiredFieldError
 from management.inventory_replicator.inventory_replicator import ReplicationEventType
 from management.inventory_replicator.outbox_replicator import OutboxReplicator
 from management.models import Group, Permission, Workspace
-from management.permission.scope_service import ImplicitResourceService, PermissionScopeCache, permission_scope_cache
+from management.permission.scope_service import (
+    ConfiguredImplicitResourceService,
+    permission_scope_cache,
+)
 from management.role.definer import seed_permissions, seed_roles
 from management.role.v2_exceptions import (
     CustomRoleRequiredError,
@@ -46,7 +49,7 @@ from migration_tool.in_memory_tuples import (
     subject,
 )
 from tests.identity_request import IdentityRequest
-from tests.v2_util import bootstrap_tenant_for_v2_test, get_or_create_test_permission
+from tests.v2_util import bootstrap_tenant_for_v2_test, get_or_create_test_permission, override_scopes
 
 from api.models import Tenant
 
@@ -232,17 +235,12 @@ class RoleV2ServiceTests(IdentityRequest):
 
     def test_create_role_with_mixed_scope_permissions_raises_error(self):
         """Creating a role with permissions from different scopes is rejected."""
-        from management.permission.scope_service import ImplicitResourceService
         from management.role.v2_exceptions import InvalidRolePermissionsError
 
-        scope_service = ImplicitResourceService(
-            tenant_scope_permissions=["tenant_app:*:*"],
-            root_scope_permissions=["root_app:*:*"],
-        )
         get_or_create_test_permission("tenant_app:res:read")
         get_or_create_test_permission("root_app:res:read")
 
-        with patch("management.role.v2_service.default_implicit_resource_service", scope_service):
+        with override_scopes(root="root_app:*:*", tenant="tenant_app:*:*"):
             with self.assertRaises(InvalidRolePermissionsError) as ctx:
                 self.service.create(
                     name="Mixed Scope Role",
@@ -259,12 +257,6 @@ class RoleV2ServiceTests(IdentityRequest):
             self.assertIn("root_app:res:read", msg)
 
     def test_create_role_with_overlapping_wildcards(self):
-        scope_service = ImplicitResourceService(
-            tenant_scope_permissions=["tenant_app:*:*", "tr_app:*:*"],
-            root_scope_permissions=["root_app:*:*", "rd_app:*:*", "tr_app:root:*"],
-            default_scope_permissions=["rd_app:default:*"],
-        )
-
         get_or_create_test_permission("tenant_app:res:read")
         get_or_create_test_permission("root_app:res:read")
         get_or_create_test_permission("default_app:res:read")
@@ -285,7 +277,11 @@ class RoleV2ServiceTests(IdentityRequest):
         rd_default_data = {"application": "rd_app", "resource_type": "default", "operation": "read"}
         rd_wildcard_data = {"application": "rd_app", "resource_type": "*", "operation": "*"}
 
-        with patch("management.role.v2_service.default_implicit_resource_service", scope_service):
+        with override_scopes(
+            tenant="tenant_app:*:*,tr_app:*:*",
+            root="root_app:*:*,rd_app:*:*,tr_app:root:*",
+            default="rd_app:default:*",
+        ):
             for permissions in [
                 [tenant_data, tr_tenant_data],
                 [tenant_data, tr_tenant_data, tr_wildcard_data],
@@ -315,16 +311,10 @@ class RoleV2ServiceTests(IdentityRequest):
 
     def test_create_role_with_same_scope_permissions_succeeds(self):
         """Creating a role where all permissions share the same scope succeeds."""
-        from management.permission.scope_service import ImplicitResourceService
-
-        scope_service = ImplicitResourceService(
-            tenant_scope_permissions=["tenant_app:*:*"],
-            root_scope_permissions=[],
-        )
         get_or_create_test_permission("tenant_app:res:read")
         get_or_create_test_permission("tenant_app:res:write")
 
-        with patch("management.role.v2_service.default_implicit_resource_service", scope_service):
+        with override_scopes(tenant="tenant_app:*:*"):
             role = self.service.create(
                 name="Same Scope Role",
                 description="Should pass",
@@ -338,17 +328,10 @@ class RoleV2ServiceTests(IdentityRequest):
 
     def test_create_role_with_all_scope_and_concrete_scope_succeeds(self):
         """ALL-scoped permissions can coexist with one concrete scope in a role."""
-        from management.permission.scope_service import ImplicitResourceService
-
-        scope_service = ImplicitResourceService(
-            tenant_scope_permissions=["rbac:*:*"],
-            root_scope_permissions=[],
-            all_scope_permissions=["rbac:role_binding:*"],
-        )
         get_or_create_test_permission("rbac:group:read")
         get_or_create_test_permission("rbac:role_binding:read")
 
-        with patch("management.role.v2_service.default_implicit_resource_service", scope_service):
+        with override_scopes(tenant="rbac:*:*", all="rbac:role_binding:*"):
             role = self.service.create(
                 name="ALL Plus Tenant Role",
                 description="Should pass",
@@ -366,17 +349,10 @@ class RoleV2ServiceTests(IdentityRequest):
 
     def test_create_role_with_all_scope_only_succeeds(self):
         """A role with only ALL-scoped permissions succeeds (single scope)."""
-        from management.permission.scope_service import ImplicitResourceService
-
-        scope_service = ImplicitResourceService(
-            tenant_scope_permissions=[],
-            root_scope_permissions=[],
-            all_scope_permissions=["rbac:role_binding:*"],
-        )
         get_or_create_test_permission("rbac:role_binding:read")
         get_or_create_test_permission("rbac:role_binding:write")
 
-        with patch("management.role.v2_service.default_implicit_resource_service", scope_service):
+        with override_scopes(all="rbac:role_binding:*"):
             role = self.service.create(
                 name="ALL Only Role",
                 description="Should pass",
@@ -394,18 +370,11 @@ class RoleV2ServiceTests(IdentityRequest):
 
     def test_create_role_with_all_scope_two_concrete_scopes_fails(self):
         """ALL-scoped permissions don't mask conflicts between two concrete scopes."""
-        from management.permission.scope_service import ImplicitResourceService
-
-        scope_service = ImplicitResourceService(
-            tenant_scope_permissions=["tenant_app:*:*"],
-            root_scope_permissions=["root_app:*:*"],
-            all_scope_permissions=["allapp:*:*"],
-        )
         get_or_create_test_permission("tenant_app:res:read")
         get_or_create_test_permission("root_app:res:read")
-        get_or_create_test_permission("allapp:res:read")
+        get_or_create_test_permission("all_app:res:read")
 
-        with patch("management.role.v2_service.default_implicit_resource_service", scope_service):
+        with override_scopes(tenant="tenant_app:*:*", root="root_app:*:*", all="all_app:*:*"):
             with self.assertRaises(InvalidRolePermissionsError) as ctx:
                 self.service.create(
                     name="ALL Plus Two Concrete",
@@ -413,7 +382,7 @@ class RoleV2ServiceTests(IdentityRequest):
                     permission_data=[
                         {"application": "tenant_app", "resource_type": "res", "operation": "read"},
                         {"application": "root_app", "resource_type": "res", "operation": "read"},
-                        {"application": "allapp", "resource_type": "res", "operation": "read"},
+                        {"application": "all_app", "resource_type": "res", "operation": "read"},
                     ],
                     tenant=self.tenant,
                 )
@@ -1114,14 +1083,9 @@ class RoleV2ServiceListResourceTypeTests(IdentityRequest):
         self._root_ws = bootstrap_result.root_workspace
         self._default_ws = bootstrap_result.default_workspace
 
-        scope_service = ImplicitResourceService(
-            tenant_scope_permissions=["tenant_app:*:*"],
-            root_scope_permissions=["root_app:*:*"],
-            default_scope_permissions=["explicit_default_app:*:*"],
+        self.enterContext(
+            override_scopes(tenant="tenant_app:*:*", root="root_app:*:*", default="explicit_default_app:*:*")
         )
-        test_cache = PermissionScopeCache(scope_service)
-        self._cache_patcher = patch("management.role.v2_util.permission_scope_cache", test_cache)
-        self._cache_patcher.start()
 
         self.default_perm = get_or_create_test_permission("default_app:resource:read")
         self.root_perm = get_or_create_test_permission("root_app:resource:read")
@@ -1152,7 +1116,6 @@ class RoleV2ServiceListResourceTypeTests(IdentityRequest):
         """Tear down resource_type filter tests."""
         from management.utils import PRINCIPAL_CACHE
 
-        self._cache_patcher.stop()
         RoleV2.objects.all().delete()
         Permission.objects.filter(tenant=self.tenant).delete()
         PRINCIPAL_CACHE.delete_all_principals_for_tenant(self.tenant.org_id)
@@ -1234,13 +1197,7 @@ class RoleV2ServiceListAllScopeTests(IdentityRequest):
         self._root_ws = bootstrapped.root_workspace
         self._default_ws = bootstrapped.default_workspace
 
-        scope_service = ImplicitResourceService(
-            tenant_scope_permissions=["tenant_app:*:*"],
-            root_scope_permissions=["root_app:*:*"],
-            all_scope_permissions=["all_app:*:*"],
-        )
-        test_cache = PermissionScopeCache(scope_service)
-        self.enterContext(patch("management.role.v2_util.permission_scope_cache", test_cache))
+        self.enterContext(override_scopes(tenant="tenant_app:*:*", root="root_app:*:*", all="all_app:*:*"))
 
         self.default_perm = get_or_create_test_permission("default_app:resource:read")
         self.root_perm = get_or_create_test_permission("root_app:resource:read")
@@ -1375,14 +1332,7 @@ class RoleV2ServiceListExplicitDefaultScopeTests(IdentityRequest):
             parent=self._default_ws,
         )
 
-        scope_service = ImplicitResourceService(
-            tenant_scope_permissions=["tenant_app:*:*"],
-            root_scope_permissions=["root_app:*:*"],
-            default_scope_permissions=["explicit_app:*:*"],
-        )
-        test_cache = PermissionScopeCache(scope_service)
-        self._cache_patcher = patch("management.role.v2_util.permission_scope_cache", test_cache)
-        self._cache_patcher.start()
+        self.enterContext(override_scopes(tenant="tenant_app:*:*", root="root_app:*:*", default="explicit_app:*:*"))
 
         self.ws_granular_perm = get_or_create_test_permission("granular_app:resource:read")
         self.explicit_default_perm = get_or_create_test_permission("explicit_app:resource:read")
@@ -1419,7 +1369,6 @@ class RoleV2ServiceListExplicitDefaultScopeTests(IdentityRequest):
     def tearDown(self):
         from management.utils import PRINCIPAL_CACHE
 
-        self._cache_patcher.stop()
         RoleV2.objects.all().delete()
         Permission.objects.filter(tenant=self.tenant).delete()
         PRINCIPAL_CACHE.delete_all_principals_for_tenant(self.tenant.org_id)

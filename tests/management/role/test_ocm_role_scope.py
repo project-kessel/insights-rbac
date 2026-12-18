@@ -19,7 +19,7 @@
 from django.test import override_settings
 from management.exceptions import InvalidFieldError
 from management.models import Permission, Role
-from management.permission.scope_service import permission_scope_cache
+from management.permission.scope_service import default_implicit_resource_service, permission_scope_cache
 from management.role.model import Access, ExtRoleRelation, ExtTenant
 from management.role.v2_model import RoleV2, SeededRoleV2
 from management.role.v2_role_scope import (
@@ -427,6 +427,8 @@ class OcmMigrationWorkspaceFilterTests(IdentityRequest):
             tenant=self.tenant,
         )
 
+        self.resource_service = default_implicit_resource_service
+
     def tearDown(self):
         Workspace.objects.filter(tenant=self.tenant, type=Workspace.Types.STANDARD).delete()
         super().tearDown()
@@ -457,6 +459,7 @@ class OcmMigrationWorkspaceFilterTests(IdentityRequest):
             resource_for_scope=constant_bound_resource(default_resource),
             existing_role_bindings=[],
             existing_v2_roles=[],
+            resource_service=self.resource_service,
         )
 
         # No bindings should reference the standard workspace
@@ -498,6 +501,7 @@ class OcmMigrationWorkspaceFilterTests(IdentityRequest):
             resource_for_scope=constant_bound_resource(default_resource),
             existing_role_bindings=[],
             existing_v2_roles=[],
+            resource_service=self.resource_service,
         )
 
         # Should have a binding for the default workspace
@@ -551,6 +555,7 @@ class OcmMigrationWorkspaceFilterTests(IdentityRequest):
             resource_for_scope=constant_bound_resource(default_resource),
             existing_role_bindings=[],
             existing_v2_roles=[],
+            resource_service=self.resource_service,
         )
 
         # Non-OCM role should keep the standard workspace binding

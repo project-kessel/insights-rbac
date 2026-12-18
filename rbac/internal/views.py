@@ -106,7 +106,6 @@ from management.models import (
     RoleBinding,
     SeededRoleV2,
 )
-from management.permission.scope_service import ImplicitResourceService
 from management.principal.proxy import (
     API_TOKEN_HEADER,
     CLIENT_ID_HEADER,
@@ -3318,7 +3317,6 @@ def _run_seeded_role_hierarchy_check(dry_run: bool = False) -> dict:
     all_correct = True
 
     seeded_roles = SeededRoleV2.objects.select_related("v1_source").prefetch_related("v1_source__access")
-    implicit_resource_service = ImplicitResourceService.from_settings() if seeded_roles.exists() else None
 
     for seeded_role in seeded_roles:
         v1_role = seeded_role.v1_source
@@ -3327,9 +3325,6 @@ def _run_seeded_role_hierarchy_check(dry_run: bool = False) -> dict:
             continue
         try:
             handler = SeedingInventoryApiDualWriteHandler(role=v1_role)
-            # seeded_roles is non-empty here (we're iterating it), so this was built above.
-            assert implicit_resource_service is not None
-            handler.implicit_resource_service = implicit_resource_service
             hierarchy_tuples = handler._check_create_admin_platform_relation(v1_role, for_removal=False)
             if not hierarchy_tuples:
                 continue
@@ -3405,7 +3400,6 @@ def _run_seeded_role_permissions_check(dry_run: bool = False) -> dict:
     all_correct = True
 
     seeded_roles = SeededRoleV2.objects.select_related("v1_source").prefetch_related("v1_source__access")
-    implicit_resource_service = ImplicitResourceService.from_settings() if seeded_roles.exists() else None
 
     for seeded_role in seeded_roles:
         v1_role = seeded_role.v1_source
@@ -3414,9 +3408,6 @@ def _run_seeded_role_permissions_check(dry_run: bool = False) -> dict:
             continue
         try:
             handler = SeedingInventoryApiDualWriteHandler(role=v1_role)
-            # seeded_roles is non-empty here (we're iterating it), so this was built above.
-            assert implicit_resource_service is not None
-            handler.implicit_resource_service = implicit_resource_service
             all_relations = handler._generate_relations_for_role(for_removal=False)
             permission_tuples = [rel for rel in all_relations if rel.relation != "child"]
             if not permission_tuples:

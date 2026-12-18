@@ -39,7 +39,8 @@ from management.models import (
     RoleBinding,
     SeededRoleV2,
 )
-from management.permission.scope_service import CONCRETE_SCOPES, Scope
+from management.permission.scope_model import GlobalScopeState, PermissionScopeState
+from management.permission.scope_service import CONCRETE_SCOPES, ConfiguredImplicitResourceService, Scope
 from management.role.definer import (
     _lock_role_for_deletion,
     _role_binding_relations_to_remove,
@@ -75,6 +76,7 @@ from tests.management.role.test_dual_write import RbacFixture
 from tests.v2_util import get_or_create_test_permission, override_scopes
 
 from api.models import Tenant
+from rbac.settings import TENANT_SCOPE_PERMISSIONS
 
 
 def _role_resource(role_uuid: str | UUID):
@@ -358,6 +360,95 @@ class RoleDefinerTests(IdentityRequest):
         self.assertTrue(permission.verb)
         self.assertTrue(permission.permission)
         self.assertEqual(permission.tenant, self.public_tenant)
+
+    @override_settings(
+        TENANT_SCOPE_PERMISSIONS="", ROOT_SCOPE_PERMISSIONS="", DEFAULT_SCOPE_PERMISSIONS="", ALL_SCOPE_PERMISSIONS=""
+    )
+    def test_seed_permissions_scope(self):
+        PermissionScopeState.objects.all().delete()
+
+        global_versions = []
+        permission_versions = []
+
+        def capture_state():
+            global_versions.append(GlobalScopeState.get_latest_version())
+
+            permission_versions.append(
+                {state.permission.permission: state.version for state in PermissionScopeState.objects.all()}
+            )
+
+        def assert_global_state_updated():
+            self.assertEqual(GlobalScopeState.get_latest_version(), global_versions[-1])
+            self.assertGreater(global_versions[-1], global_versions[-2])
+            self.assertFalse(PermissionScopeState.objects.filter(version__gt=global_versions[-1]).exists())
+
+        def assert_scope_state(permission: str, scopes: set[Scope], *, updated: bool, explicitly_scoped: bool = True):
+            current_version = permission_versions[-1][permission]
+            previous_version = permission_versions[-2].get(permission, -1)
+
+            self.assertGreaterEqual(current_version, previous_version)
+            self.assertEqual(updated, current_version > previous_version)
+
+            scope_state = PermissionScopeState.objects.get(permission__permission=permission)
+            self.assertEqual(scope_state.version, current_version)
+            self.assertEqual(set(Scope(s) for s in scope_state.scopes), scopes)
+            self.assertEqual(scope_state.is_explicitly_scoped, explicitly_scoped)
+
+        capture_state()
+
+        with self.settings(TENANT_SCOPE_PERMISSIONS="inventory:*:*", ROOT_SCOPE_PERMISSIONS="inventory:hosts:*"):
+            seed_permissions()
+
+        capture_state()
+        assert_global_state_updated()
+        assert_scope_state("inventory:*:*", {Scope.ROOT, Scope.TENANT}, updated=True)
+        assert_scope_state("inventory:groups:*", {Scope.TENANT}, updated=True)
+        assert_scope_state("inventory:hosts:*", {Scope.ROOT}, updated=True)
+        assert_scope_state("approval:actions:create", {Scope.DEFAULT}, updated=True, explicitly_scoped=False)
+
+        with self.settings(ROOT_SCOPE_PERMISSIONS="inventory:*:*"):
+            seed_permissions()
+
+        capture_state()
+        assert_global_state_updated()
+        assert_scope_state("inventory:*:*", {Scope.ROOT}, updated=True)
+        assert_scope_state("inventory:groups:*", {Scope.ROOT}, updated=True)
+        assert_scope_state("inventory:hosts:*", {Scope.ROOT}, updated=False)
+        assert_scope_state("approval:actions:create", {Scope.DEFAULT}, updated=False, explicitly_scoped=False)
+
+        with self.settings(DEFAULT_SCOPE_PERMISSIONS="approval:*:*"):
+            seed_permissions()
+
+        capture_state()
+        assert_global_state_updated()
+        assert_scope_state("inventory:*:*", {Scope.DEFAULT}, updated=True, explicitly_scoped=False)
+        assert_scope_state("inventory:groups:*", {Scope.DEFAULT}, updated=True, explicitly_scoped=False)
+        assert_scope_state("inventory:hosts:*", {Scope.DEFAULT}, updated=True, explicitly_scoped=False)
+        assert_scope_state("approval:actions:create", {Scope.DEFAULT}, updated=True, explicitly_scoped=True)
+
+        with self.settings():
+            seed_permissions()
+
+        capture_state()
+        assert_global_state_updated()
+        assert_scope_state("inventory:*:*", {Scope.DEFAULT}, updated=False, explicitly_scoped=False)
+        assert_scope_state("inventory:groups:*", {Scope.DEFAULT}, updated=False, explicitly_scoped=False)
+        assert_scope_state("inventory:hosts:*", {Scope.DEFAULT}, updated=False, explicitly_scoped=False)
+        assert_scope_state("approval:actions:create", {Scope.DEFAULT}, updated=True, explicitly_scoped=False)
+
+    def test_seed_permissions_scope_fallback(self):
+        """Test that fallback scope states are created with an incorrect scope configuration."""
+        permission = get_or_create_test_permission("rbac:*:*")
+        PermissionScopeState.objects.all().delete()
+
+        prior_version = GlobalScopeState.get_latest_version()
+
+        with self.settings(TENANT_SCOPE_PERMISSIONS="rbac:*:*", ROOT_SCOPE_PERMISSIONS="rbac:*:*"):
+            seed_permissions()
+
+        scope_state = PermissionScopeState.objects.get(permission=permission)
+        self.assertGreater(scope_state.version, prior_version)
+        self.assertCountEqual([int(Scope.DEFAULT)], scope_state.scopes)
 
     def test_try_seed_permissions_update_description(self):
         """Test permission seeding update description, skip string configs."""
@@ -1560,9 +1651,7 @@ class SeedMixedScopeTest(IdentityRequest):
         replicate.side_effect = InMemoryRelationReplicator(tuples).replicate
 
         # Create a system role with mixed permissions directly (bypasses full seeding).
-        from management.permission.scope_service import ImplicitResourceService
-
-        resource_service = ImplicitResourceService.from_settings()
+        resource_service = ConfiguredImplicitResourceService.from_settings()
 
         role = Role.objects.create(
             name="Mixed Scope Test Role",

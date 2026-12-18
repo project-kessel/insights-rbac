@@ -38,7 +38,15 @@ from management.inventory_replicator.inventory_replicator import ReplicationEven
 from management.inventory_replicator.types import RelationTuple
 from management.notifications.notification_handlers import role_obj_change_notification_handler
 from management.permission.model import Permission
-from management.permission.scope_service import CONCRETE_SCOPES, ImplicitResourceService
+from management.permission.scope_model import GlobalScopeState, PermissionScopeState
+from management.permission.scope_service import (
+    CONCRETE_SCOPES,
+    ConfiguredImplicitResourceService,
+    ImplicitResourceService,
+    Scope,
+    VersionedImplicitResourceService,
+    default_implicit_resource_service,
+)
 from management.role.inventory_api_dual_write_handler import (
     InventoryApiDualWriteHandler,
     SeedingInventoryApiDualWriteHandler,
@@ -106,7 +114,9 @@ class _SeedRolesConfig:
 # We do each operation in a SERIALIZABLE transaction so that other SERIALIZABLE transactions can have a consistent view
 # of what system roles exist. Retry on serialization failures since concurrent seeding can conflict.
 @atomic_with_retry(retries=3)
-def _make_role(data, config: _SeedRolesConfig, platform_roles=None, resource_service=None) -> Role:
+def _make_role(
+    data, config: _SeedRolesConfig, platform_roles, resource_service: VersionedImplicitResourceService
+) -> Role:
     """Create the role object in the database."""
     public_tenant = Tenant.objects.get(tenant_name="public")
     name = data.get("name")
@@ -119,6 +129,8 @@ def _make_role(data, config: _SeedRolesConfig, platform_roles=None, resource_ser
         platform_default=data.get("platform_default", False),
         admin_default=data.get("admin_default", False),
     )
+
+    resource_service.acquire_db_lock()
 
     # Taking a lock on the role prevents it from being assigned during seeding (since the dual-write handlers lock it
     # FOR SHARE). Doing this ensures that, once seeding the role has finished, all further assignments will see the
@@ -136,6 +148,7 @@ def _make_role(data, config: _SeedRolesConfig, platform_roles=None, resource_ser
     updated = False
 
     dual_write_handler = SeedingInventoryApiDualWriteHandler(role)
+
     if created:
         if role.display_name != display_name:
             role.display_name = display_name
@@ -196,7 +209,7 @@ def _make_role(data, config: _SeedRolesConfig, platform_roles=None, resource_ser
     return role
 
 
-def _update_or_create_roles(roles, config: _SeedRolesConfig, platform_roles=None, resource_service=None) -> list[Role]:
+def _update_or_create_roles(roles, config: _SeedRolesConfig, platform_roles, resource_service) -> list[Role]:
     """Update or create roles from list.
 
     This function uses all-or-nothing semantics: if any role fails to seed after retries,
@@ -334,7 +347,6 @@ def seed_roles(force_create_relationships=False, force_update_relationships=Fals
     current_roles: list[Role] = list()
 
     platform_roles = _seed_platform_roles()
-    resource_service = ImplicitResourceService.from_settings()
     for role_file_name in role_files:
         role_file_path = os.path.join(roles_directory, role_file_name)
         with open(role_file_path) as json_file:
@@ -347,7 +359,7 @@ def seed_roles(force_create_relationships=False, force_update_relationships=Fals
                     force_update_relationships=force_update_relationships,
                 ),
                 platform_roles,
-                resource_service,
+                default_implicit_resource_service,
             )
             current_roles.extend(file_roles)
 
@@ -365,10 +377,93 @@ def seed_roles(force_create_relationships=False, force_update_relationships=Fals
             migrate_role_scope_if_changed(role)
 
 
-def seed_permissions():
-    """Update or create defined permissions."""
+def update_permission_scope_state(
+    permission: Permission, new_scope_version: int, resource_service: ImplicitResourceService
+) -> bool:
+    """Update a Permissions's scope state using the provided ImplicitResourceService, if it has changed."""
+    previous_scope_state = PermissionScopeState.objects.select_for_update().filter(permission=permission).first()
+
+    new_scopes = resource_service.all_scopes_for_permission(permission.permission)
+    new_is_explicitly_scoped = resource_service.is_explicitly_scoped(permission.permission)
+
+    if previous_scope_state is not None:
+        previous_state_values = (
+            set(Scope(s) for s in previous_scope_state.scopes),
+            previous_scope_state.is_explicitly_scoped,
+        )
+
+        if previous_state_values == (new_scopes, new_is_explicitly_scoped):
+            return False
+
+    PermissionScopeState.objects.update_or_create(
+        permission=permission,
+        defaults=dict(
+            version=new_scope_version,
+            scopes=sorted(int(s) for s in new_scopes),
+            is_explicitly_scoped=new_is_explicitly_scoped,
+        ),
+    )
+
+    return True
+
+
+@atomic_with_retry(retries=10)
+def _seed_resource_permissions(
+    app_name: str, resource: str, operation_objects: list[str | dict[str, str]]
+) -> set[int]:
+    new_scope_version = GlobalScopeState.get_latest_version(for_update=True) + 1
+    resource_service = ConfiguredImplicitResourceService.from_settings()
     public_tenant = Tenant.objects.get(tenant_name="public")
 
+    result_ids = set[int]()
+    any_scope_updated = False
+
+    for operation_object in operation_objects:
+        # There are some old configs, e.g., cost-management still stay in CI
+        if not isinstance(operation_object, str):
+            permission_description = operation_object.get("description", "")
+            operation = operation_object.get("verb")
+            permission, created = Permission.objects.update_or_create(
+                permission=f"{app_name}:{resource}:{operation}",
+                defaults={"description": permission_description},
+                tenant=public_tenant,
+            )
+        else:
+            permission, created = Permission.objects.update_or_create(
+                permission=f"{app_name}:{resource}:{operation_object}", tenant=public_tenant
+            )
+        if created:
+            logger.info(f"Created permission {permission.permission}.")
+
+        result_ids.add(permission.id)
+
+        if update_permission_scope_state(
+            permission=permission,
+            new_scope_version=new_scope_version,
+            resource_service=resource_service,
+        ):
+            any_scope_updated = True
+
+    if any_scope_updated:
+        GlobalScopeState.set_latest_version(new_scope_version)
+
+    # need to iterate over the objects with requirements AFTER all perms are created
+    operation_objects_with_requires = [obj for obj in operation_objects if "requires" in obj]
+    for operation_object in operation_objects_with_requires:
+        if not isinstance(operation_object, str):
+            required_verbs = operation_object.get("requires")
+            verb = operation_object.get("verb")
+            permission = Permission.objects.get(permission=f"{app_name}:{resource}:{verb}")
+            required_permissions = Permission.objects.filter(
+                application=app_name, resource_type=resource, verb__in=required_verbs
+            ).exclude(id=permission.id)
+            permission.permissions.add(*required_permissions)
+
+    return result_ids
+
+
+def seed_permissions():
+    """Update or create defined permissions."""
     permission_directory = os.path.join(settings.BASE_DIR, "management", "role", "permissions")
     permission_files = [
         f
@@ -385,42 +480,40 @@ def seed_permissions():
             data = json.load(json_file)
             for resource, operation_objects in data.items():
                 try:
-                    with transaction.atomic():
-                        for operation_object in operation_objects:
-                            # There are some old configs, e.g., cost-management still stay in CI
-                            if not isinstance(operation_object, str):
-                                permission_description = operation_object.get("description", "")
-                                operation = operation_object.get("verb")
-                                permission, created = Permission.objects.update_or_create(
-                                    permission=f"{app_name}:{resource}:{operation}",
-                                    defaults={"description": permission_description},
-                                    tenant=public_tenant,
-                                )
-                            else:
-                                permission, created = Permission.objects.update_or_create(
-                                    permission=f"{app_name}:{resource}:{operation_object}", tenant=public_tenant
-                                )
-                            if created:
-                                logger.info(f"Created permission {permission.permission}.")
-                            current_permission_ids.add(permission.id)
-
-                        # need to iterate over the objects with requirements AFTER all perms are created
-                        operation_objects_with_requires = [obj for obj in operation_objects if "requires" in obj]
-                        for operation_object in operation_objects_with_requires:
-                            if not isinstance(operation_object, str):
-                                required_verbs = operation_object.get("requires")
-                                verb = operation_object.get("verb")
-                                permission = Permission.objects.get(permission=f"{app_name}:{resource}:{verb}")
-                                required_permissions = Permission.objects.filter(
-                                    application=app_name, resource_type=resource, verb__in=required_verbs
-                                ).exclude(id=permission.id)
-                                permission.permissions.add(*required_permissions)
+                    current_permission_ids.update(
+                        _seed_resource_permissions(
+                            app_name=app_name,
+                            resource=resource,
+                            operation_objects=operation_objects,
+                        )
+                    )
                 except Exception as e:
                     seeding_failed = True
 
                     logger.error(
                         f"Failed to update or create permissions for: " f"{app_name}:{resource} with error: {e}"
                     )
+
+    with transaction.atomic():
+        new_scope_version = GlobalScopeState.get_latest_version(for_update=True) + 1
+        permissions_missing_state = list(Permission.objects.exclude(scope_state__isnull=False))
+
+        if permissions_missing_state:
+            # Prevent DatabaseImplicitResourceService from failing due to a missing scope state. Any incorrect
+            # assignments will eventually be fixed once the correct scopes are stored.
+            PermissionScopeState.objects.bulk_create(
+                [
+                    PermissionScopeState(
+                        permission=p,
+                        version=new_scope_version,
+                        scopes=[int(Scope.DEFAULT)],
+                        is_explicitly_scoped=False,
+                    )
+                    for p in permissions_missing_state
+                ]
+            )
+
+            GlobalScopeState.set_latest_version(new_scope_version)
 
     if seeding_failed:
         logger.warning("Permissions cannot be removed due to prior errors.")
@@ -435,8 +528,11 @@ def seed_permissions():
         logger.info(f"Removing the following permissions(s): {perms_to_delete.values()}")
         # Actually remove perms no longer in DB
         with transaction.atomic():
-            for permission in perms_to_delete:
-                delete_permission(permission)
+            if perms_to_delete:
+                GlobalScopeState.set_latest_version(GlobalScopeState.get_latest_version(for_update=True) + 1)
+
+                for permission in perms_to_delete:
+                    delete_permission(permission)
 
 
 def delete_permission(permission: Permission):
@@ -513,6 +609,7 @@ def _seed_v2_role_from_v1(v1_role, display_name, description, public_tenant, pla
             v2_role.permissions.set(v1_permissions)
             logger.info("Added %d permissions to V2 role %s.", len(v1_permissions), display_name)
 
+        resource_service.acquire_db_lock()
         binding_scopes = resource_service.binding_scopes_for_role(v1_role)
 
         # Clear parents first since scope may have changed since previous seeding
@@ -530,7 +627,7 @@ def _seed_v2_role_from_v1(v1_role, display_name, description, public_tenant, pla
                 admin_platform_role.children.add(v2_role)
                 logger.info("Added %s as child of admin platform role %s", display_name, admin_platform_role.name)
 
-        existing_scope_state: RoleScopeState = RoleScopeState.objects.filter(role=v1_role).first()
+        existing_scope_state: RoleScopeState | None = RoleScopeState.objects.filter(role=v1_role).first()
 
         # By updating the RoleScopeState in the same transaction as which we update the role, we ensure that we can
         # correctly detect *all* changes to the role's scopes (including those caused by settings changes rather than
