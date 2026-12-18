@@ -26,7 +26,7 @@ from typing import Iterable, Iterator
 from core.utils import destructive_ok
 from django.conf import settings
 from django.db import transaction
-from django.db.models import CharField, F, QuerySet
+from django.db.models import CharField, QuerySet
 from django.db.models.fields.json import KeyTextTransform
 from django.db.models.functions import Cast
 from django.utils import timezone
@@ -57,7 +57,6 @@ from management.role.model import (
     ExtTenant,
     ResourceDefinition,
     Role,
-    RoleScopeState,
 )
 from management.role.platform import (
     admin_platform_parent_scopes_for_seeded_system_role,
@@ -621,22 +620,6 @@ def _seed_v2_role_from_v1(v1_role, display_name, description, public_tenant, pla
                 admin_platform_role = platform_roles[(DefaultAccessType.ADMIN, scope)]
                 admin_platform_role.children.add(v2_role)
                 logger.info("Added %s as child of admin platform role %s", display_name, admin_platform_role.name)
-
-        existing_scope_state: RoleScopeState | None = RoleScopeState.objects.filter(role=v1_role).first()
-
-        # By updating the RoleScopeState in the same transaction as which we update the role, we ensure that we can
-        # correctly detect *all* changes to the role's scopes (including those caused by settings changes rather than
-        # changes to the role itself).
-        if existing_scope_state is not None:
-            if set(existing_scope_state.computed_scopes) != set(binding_scopes):
-                existing_scope_state.version = F("version") + 1
-                existing_scope_state.computed_scopes = list(binding_scopes)
-                existing_scope_state.migrated = False
-                existing_scope_state.save()
-        else:
-            RoleScopeState.objects.create(
-                role=v1_role, version=0, computed_scopes=list(binding_scopes), migrated=False
-            )
 
         return v2_role
     except Exception:

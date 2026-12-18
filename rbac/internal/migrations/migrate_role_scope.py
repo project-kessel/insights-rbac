@@ -23,17 +23,20 @@ import logging
 from typing import Callable, Optional
 
 from django.conf import settings
+from django.db import transaction
 from management.atomic_transactions import atomic_block, atomic_with_retry
 from management.group.model import Group
 from management.inventory_replicator.inventory_replicator import InventoryReplicator
 from management.inventory_replicator.outbox_replicator import OutboxReplicator
+from management.permission.model import Permission
+from management.permission.scope_model import GlobalScopeState, PermissionScopeState
 from management.permission.scope_service import (
-    VersionedImplicitResourceService,
     default_implicit_resource_service,
 )
 from management.role.model import Role, RoleScopeState
 from migration_tool.migrate_binding_scope import (
     migrate_car_bindings,
+    migrate_custom_role_bindings,
     migrate_system_role_bindings_for_group,
 )
 
@@ -42,77 +45,30 @@ from api.cross_access.model import CrossAccountRequest
 logger = logging.getLogger(__name__)
 
 
-@dataclasses.dataclass(frozen=True)
-class _CheckResult:
-    can_migrate: bool
-    scope_state: Optional[RoleScopeState]
-
-    def __post_init__(self):
-        if self.can_migrate != (self.scope_state is not None):
-            raise TypeError(f"Expected a scope state to be present iff can_migrate is true.")
-
-    @classmethod
-    def failed(cls):
-        return _CheckResult(can_migrate=False, scope_state=None)
-
-
-def _check_migration(
+def _check_system_role_migration(
     role: Role,
-    resource_service: VersionedImplicitResourceService,
-    expected_version: Optional[int],
-) -> _CheckResult:
+    expected_role_version: int,
+    target_scope_version: int,
+) -> bool:
     """
     Return whether we can continue to migrate the scope for the provided role.
-
-    This should be run in the same SERIALIZABLE transaction as the actual migration (otherwise, the results of the
-    check will be out of date).
     """
-    # Re-fetch the role to operate on its current state. When this function runs inside
-    # the SERIALIZABLE atomic_block(), this refetch is the authoritative concurrency check.
+    # Ensure that we're operating on the current state of the role. We don't need to lock it because seeded roles are
+    # only updated in SERIALIZABLE transactions.
     role = Role.objects.filter(pk=role.pk).first()
 
     if role is None:
-        logger.info(f"System role concurrently deleted; not updating binding scopes.")
-        return _CheckResult.failed()
+        logger.info(f"System role ({role.name!r}) concurrently deleted.")
+        return False
 
     if not role.system:
-        raise AssertionError(f"System role became a non-system role: {role.name!r}")
+        raise AssertionError(f"System role ({role.name!r}) became a non-system role: {role.name!r}")
 
-    resource_service.acquire_db_lock()
+    if role.version != expected_role_version:
+        logger.info(f"System role ({role.name!r}) version changed from {expected_role_version} to {role.version}.")
+        return False
 
-    scope_state: RoleScopeState | None = RoleScopeState.objects.filter(role=role).first()
-    expected_scopes = resource_service.binding_scopes_for_role(role)
-
-    if scope_state is None:
-        logger.warning(
-            f"Not migrating binding scopes for system role {role.name!r} without a RoleScopeState. "
-            f"If migration is necessary, ensure that seeding has run for the role."
-        )
-
-        return _CheckResult.failed()
-
-    if set(scope_state.computed_scopes) != set(expected_scopes):
-        logger.warning(
-            f"Not migrating binding scopes for system role {role.name!r}; either it has changed "
-            f"concurrently or the current scope settings do not match those used to compute the most recent "
-            f"scopes."
-        )
-
-        return _CheckResult.failed()
-
-    if scope_state.migrated:
-        logger.info(f"Not migrating binding scopes for system role {role.name!r} already marked as migrated.")
-        return _CheckResult.failed()
-
-    if expected_version is not None:
-        if scope_state.version != expected_version:
-            logger.info(
-                f"Not migrating binding scopes for system role {role.name!r} whose scope state version has changed."
-            )
-
-            return _CheckResult.failed()
-
-    return _CheckResult(can_migrate=True, scope_state=scope_state)
+    return True
 
 
 @dataclasses.dataclass(frozen=True)
@@ -126,15 +82,8 @@ class _MigrateContext:
 
     role: Role
     replicator: InventoryReplicator
-    resource_service: VersionedImplicitResourceService
-    expected_state_version: int
-
-    def __post_init__(self):
-        if not self.role.system:
-            raise ValueError("Expected system role")
-
-        if not isinstance(self.expected_state_version, int):
-            raise TypeError(f"Expected expected_state_version to be an int, but got: {self.expected_state_version!r}")
+    expected_role_version: int
+    target_scope_version: int
 
     def assert_can_migrate(self):
         """
@@ -143,12 +92,28 @@ class _MigrateContext:
         This must be called at the start of each transaction in order to re-establish the invariants that permit us
         to run the migration. Each such transaction must also be SERIALIZABLE.
         """
-        if not _check_migration(
+        if not _check_system_role_migration(
             role=self.role,
-            resource_service=self.resource_service,
-            expected_version=self.expected_state_version,
-        ).can_migrate:
+            expected_role_version=self.expected_role_version,
+            target_scope_version=self.target_scope_version,
+        ):
             raise RuntimeError(f"Cannot continue migrating changed role {self.role.name!r}")
+
+
+def _expected_role_scope_version(role: Role) -> int | None:
+    """Returns the minimum scope version the role should be migrated to have, or None if the version is irrelevant."""
+    permissions = list(Permission.objects.filter(accesses__role=role).distinct())
+
+    if not permissions:
+        return None
+
+    scope_states = list(PermissionScopeState.objects.filter(permission__in=permissions).distinct())
+
+    if len(scope_states) != len(permissions):
+        missing = {p.permission for p in permissions} - {s.permission.permission for s in scope_states}
+        raise RuntimeError(f"Found permissions without a PermissionScopeState: {missing}")
+
+    return max(s.version for s in scope_states)
 
 
 def migrate_role_scope_if_changed(v1_role: Role, replicator: Optional[InventoryReplicator] = None):
@@ -167,68 +132,126 @@ def migrate_role_scope_if_changed(v1_role: Role, replicator: Optional[InventoryR
     if replicator is None:
         replicator = OutboxReplicator()
 
-    # Early exit optimization outside the transaction. The authoritative concurrency
-    # check happens inside atomic_block() below via _check_migration().
-    v1_role = Role.objects.filter(pk=v1_role.pk).first()
+    with transaction.atomic():
+        locked_roles = Role.objects.raw("SELECT * FROM management_role WHERE id = %s FOR SHARE", [v1_role.id])
 
-    if v1_role is None:
-        logger.info("System role concurrently deleted; not updating binding scopes.")
-        return
+        if len(locked_roles) == 0:
+            logger.info(f"Role with pk={v1_role.pk!r} was deleted before it could be migrated.")
+            return
 
-    if not v1_role.system:
-        raise ValueError(f"Expected system role, but got pk={v1_role.pk!r}")
+        v1_role = locked_roles[0]
+        target_scope_version = _expected_role_scope_version(v1_role)
 
+        scope_state = RoleScopeState.objects.filter(role=v1_role).first()
+
+        # We have to migrate if any of the following is true:
+        # * The role is a system role, and it has changed since the last time it was migrated.
+        # * The role has at least one permission whose scope has changed since the last time the role was migrated.
+        #
+        # We do not have to separately detect changes in custom roles, since their bindings are fully recomputed when
+        # they are changed.
+        if (
+            (scope_state is not None)
+            and ((not v1_role.system) or (v1_role.version == scope_state.migrated_role_version))
+            and ((target_scope_version is None) or (scope_state.scope_version_lower_bound >= target_scope_version))
+        ):
+            logger.info(f"Role with pk={v1_role.pk!r} has an up-to-date scope version.")
+            return
+
+        # If the role has no target scope version, just update it to the most recent version.
+        if target_scope_version is None:
+            target_scope_version = GlobalScopeState.get_latest_version()
+
+        if not v1_role.system:
+            _migrate_custom_role(v1_role, target_scope_version, replicator)
+            return
+
+    _migrate_system_role(v1_role=v1_role, target_scope_version=target_scope_version, replicator=replicator)
+
+
+def _migrate_system_role(v1_role: Role, target_scope_version: int, replicator: InventoryReplicator):
     resource_service = default_implicit_resource_service
 
     with atomic_block():
-        initial_check = _check_migration(role=v1_role, resource_service=resource_service, expected_version=None)
+        # Since we both read the scope state in a SERIALIZABLE and perform all later updates in a SERIALIZABLE
+        # transaction, any concurrent SERIALIZABLE transactions (even ones that don't lock the role) that use old
+        # scope versions must behave as-if they committed before this transaction.
+        new_scope_version = resource_service.latest_version(db_lock=True)
 
-        if not initial_check.can_migrate:
-            logger.info(f"Determined that we cannot migrate role {v1_role.name} early; not migrating.")
-            return
+        if new_scope_version < target_scope_version:
+            raise RuntimeError(
+                f"Expected a scope version ({target_scope_version}) greater than current version {new_scope_version}"
+            )
 
-    # Convince mypy.
-    assert initial_check.scope_state is not None
+        # Lock the role FOR UPDATE to ensure that all V1 concurrent assignments of the role (which lock the role FOR
+        # SHARE) have finished. This means that any subsequent assignments must happen after this transaction commits,
+        # so they will see a scope version no earlier than the one we have cached.
+        list(Role.objects.filter(pk=v1_role.pk).select_for_update())
+
+    with transaction.atomic():
+        # We need this to exist for synchronization purposes later.
+        scope_state, _ = RoleScopeState.objects.get_or_create(role=v1_role)
 
     logger.info(
-        f"Migrating binding scopes for system role {v1_role.name!r} "
-        f"(scopes: {initial_check.scope_state.computed_scopes}, state version: {initial_check.scope_state.version})."
+        f"Migrating scopes for system role {v1_role.name!r} "
+        f"(old scope version: {scope_state.scope_version_lower_bound!r}, "
+        f"target scope version: {target_scope_version}, "
+        f"new scope version: {new_scope_version})."
     )
 
     context = _MigrateContext(
         role=v1_role,
         replicator=replicator,
-        resource_service=resource_service,
-        expected_state_version=initial_check.scope_state.version,
+        expected_role_version=v1_role.version,
+        target_scope_version=target_scope_version,
     )
 
     try:
         _migrate_bindings_for_scope_change(context)
     except Exception:
-        # We exit here and leave migrated unchanged, thus ensuring that we will try again if the migration is re-run
-        # (unless migrated is set to true by another instance of the job).
-        logger.error(f"Failed to migrate bindings for role {v1_role.name!r}", exc_info=True)
+        # We exit here and leave migrated unchanged, thus ensuring that we will try again if the migration is re-run.
+        logger.error(f"Failed to migrate scopes for role {v1_role.name!r}", exc_info=True)
         return
 
     # If it's still the case that nothing has changed out from under us, we can update the scope state to show that
-    # the role was migrated to the relevant scopes.
+    # the role was migrated to the relevant scope version.
     with atomic_block():
-        final_check = _check_migration(
+        can_commit = _check_system_role_migration(
             role=v1_role,
-            resource_service=resource_service,
-            expected_version=initial_check.scope_state.version,
+            expected_role_version=v1_role.version,
+            target_scope_version=target_scope_version,
         )
 
-        if final_check.can_migrate:
-            # Convince mypy.
-            assert final_check.scope_state is not None
+        if can_commit:
+            if v1_role.scope_state.scope_version_lower_bound < new_scope_version:
+                v1_role.scope_state.scope_version_lower_bound = new_scope_version
 
-            final_check.scope_state.migrated = True
-            final_check.scope_state.save(force_update=True, update_fields=["migrated"])
+            v1_role.scope_state.migrated_role_version = v1_role.version
+            v1_role.scope_state.save(force_update=True)
 
             logger.info(f"Successfully migrated binding scopes for system role {v1_role.name!r}.")
         else:
             logger.info(f"Aborted migrating scopes for system role {v1_role.name!r} immediately before committing.")
+
+
+def _migrate_custom_role(v1_role: Role, target_scope_version: int, replicator: InventoryReplicator):
+    migrate_custom_role_bindings(v1_role, replicator)
+
+    v1_role.scope_state.refresh_from_db()
+
+    if v1_role.scope_state.scope_version_lower_bound is None:
+        raise RuntimeError(f"Scope state for custom role with pk={v1_role.pk!r} lacks version after migration")
+
+    if not (v1_role.scope_state.scope_version_lower_bound >= target_scope_version):
+        raise RuntimeError(
+            f"Scope version for custom role with pk={v1_role.pk!r} "
+            f"changed to {v1_role.scope_state.scope_version_lower_bound}, "
+            f"which is less than the target of {target_scope_version}"
+        )
+
+    logger.info(
+        f"Migrated custom role with pk={v1_role.pk!r} to scope version {v1_role.scope_state.scope_version_lower_bound}"
+    )
 
 
 def _migrate_bindings_for_scope_change(context: _MigrateContext):
@@ -243,8 +266,8 @@ def _migrate_bindings_for_scope_change(context: _MigrateContext):
 
     # Find all groups and CARs that have this system role assigned. (This does not need to be in a SERIALIZABLE
     # transaction, since the migration will always leave the group/CAR in a valid state, regardless of if it still
-    # has the role. We assume all roles assigned after this point will have the correct scope, so we don't need to
-    # worry about including them.)
+    # has the role. We assume all roles assigned after this point will have use scope data at least as recent as our
+    # target, so we don't need to worry about including them.)
     groups = list(Group.objects.filter(policies__roles=role).exclude(tenant__tenant_name="public").distinct())
     cars = list(CrossAccountRequest.objects.filter(roles=role, status="approved"))
 
@@ -259,10 +282,10 @@ def _migrate_bindings_for_scope_change(context: _MigrateContext):
     migrated_cars = 0
 
     for group_batch in itertools.batched(groups, 10):
-        migrated_groups += migrate_batch_with_fallback(_migrate_group_batch, context, list(group_batch))
+        migrated_groups += _migrate_batch_with_fallback(_migrate_group_batch, context, list(group_batch))
 
     for car_batch in itertools.batched(cars, 10):
-        migrated_cars += migrate_batch_with_fallback(_migrate_car_batch, context, list(car_batch))
+        migrated_cars += _migrate_batch_with_fallback(_migrate_car_batch, context, list(car_batch))
 
     logger.info(
         "Completed binding migration for system role %s: %d groups and %d CARs migrated successfully",
@@ -272,7 +295,7 @@ def _migrate_bindings_for_scope_change(context: _MigrateContext):
     )
 
 
-def migrate_batch_with_fallback[T](
+def _migrate_batch_with_fallback[T](
     migrate_batch_fn: Callable[[_MigrateContext, list[T]], int],
     context: _MigrateContext,
     batch: list[T],

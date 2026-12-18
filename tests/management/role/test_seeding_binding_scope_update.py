@@ -22,6 +22,7 @@ from django.test import override_settings
 from management.group.definer import add_roles, seed_group
 from management.group.model import Group
 from management.models import Permission
+from management.permission.scope_model import GlobalScopeState
 from management.permission.scope_service import Scope
 from management.role.definer import (
     seed_permissions,
@@ -77,20 +78,21 @@ class SystemRoleBindingScopeUpdateTests(DualWriteTestCase):
         return test_role
 
     def test_scope_state(self):
-        with override_scopes.all_default():
-            seed_roles()
+        self.enterContext(override_scopes.all_default())
+        seed_roles()
 
         test_role = self._load_test_role()
+        initial_scope_version = GlobalScopeState.get_latest_version()
 
-        self.assertEqual(test_role.scope_state.version, 0)
-        self.assertCountEqual(test_role.scope_state.computed_scopes, [Scope.DEFAULT])
-        self.assertEqual(test_role.scope_state.migrated, False)
+        self.assertEqual(test_role.scope_state.scope_version_lower_bound, initial_scope_version)
+        self.assertEqual(test_role.scope_state.migrated_role_version, test_role.version)
 
-        with override_scopes(tenant="inventory:*:*"):
-            seed_roles()
+        self.enterContext(override_scopes(tenant="inventory:*:*"))
+        seed_roles()
 
         test_role.refresh_from_db()
+        test_role.scope_state.refresh_from_db()
 
-        self.assertEqual(test_role.scope_state.version, 1)
-        self.assertCountEqual(test_role.scope_state.computed_scopes, [Scope.TENANT])
-        self.assertEqual(test_role.scope_state.migrated, False)
+        # Seeding should not have changed the state, since no migration was performed.
+        self.assertEqual(test_role.scope_state.scope_version_lower_bound, initial_scope_version)
+        self.assertEqual(test_role.scope_state.migrated_role_version, test_role.version)

@@ -38,6 +38,7 @@ from management.inventory_replicator.inventory_replicator import (
 from management.inventory_replicator.noop_replicator import NoopReplicator
 from management.models import Workspace
 from management.permission.model import Permission
+from management.permission.scope_model import GlobalScopeState
 from management.permission.scope_service import Scope, permission_scope_cache
 from management.policy.model import Policy
 from management.principal.model import Principal
@@ -2852,6 +2853,21 @@ class DualWriteCustomRolesTestCase(DualWriteTestCase):
             BindingMapping.objects.filter(role=role).exists(),
             "Excluded-app roles should not be auto-migrated",
         )
+
+    @override_scopes.all_default()
+    def test_scope_state(self):
+        role = self.given_v1_role("test role", default=["rbac:*:*"])
+        initial_version = GlobalScopeState.get_latest_version()
+
+        self.assertEqual(role.scope_state.scope_version_lower_bound, initial_version)
+
+        self.given_update_to_v1_role(role, default=["inventory:*:*"])
+        new_version = GlobalScopeState.get_latest_version()
+
+        self.assertGreater(new_version, initial_version)
+
+        role.scope_state.refresh_from_db()
+        self.assertEqual(role.scope_state.scope_version_lower_bound, new_version)
 
 
 @override_scopes(root="advisor:*:*,mixed:root:*", tenant="subscriptions:*:*,mixed:*:*")

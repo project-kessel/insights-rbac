@@ -38,6 +38,7 @@ from management.inventory_replicator.noop_replicator import NoopReplicator
 from management.inventory_replicator.outbox_replicator import OutboxReplicator
 from management.inventory_replicator.types import RelationTuple
 from management.models import Workspace
+from management.permission.scope_model import GlobalScopeState
 from management.permission.scope_service import (
     CONCRETE_SCOPES,
     VersionedImplicitResourceService,
@@ -45,7 +46,7 @@ from management.permission.scope_service import (
     default_implicit_resource_service,
     implicit_resource_service_or_default,
 )
-from management.role.model import BindingMapping, Role
+from management.role.model import BindingMapping, Role, RoleScopeState
 from management.role.platform import (
     admin_platform_parent_scopes_for_seeded_system_role,
     platform_v2_role_uuid_for,
@@ -150,6 +151,15 @@ class SeedingInventoryApiDualWriteHandler(BaseInventoryApiDualWriteHandler):
         """Replicate creation of new system role."""
         if not self.replication_enabled():
             return
+
+        # This is okay as long as the new role has not (a) been used for assignment or (b) been made visible to other
+        # transactions yet. Since this should be done in the same transaction as the role was created, and all of our
+        # transactions use at least READ COMMITTED, everything should be fine.
+        RoleScopeState.objects.create(
+            role=self.role,
+            scope_version_lower_bound=GlobalScopeState.get_latest_version(),
+            migrated_role_version=self.role.version,
+        )
 
         self._replicate(
             ReplicationEventType.CREATE_SYSTEM_ROLE,
@@ -428,8 +438,12 @@ class InventoryApiDualWriteHandler(BaseInventoryApiDualWriteHandler):
         """Generate replication event to outbox table."""
         if not self.replication_enabled():
             return
+
         self.role = role
+        scope_version = self.resource_service.latest_version(db_lock=True)
+
         self._generate_relations_and_mappings_for_role()
+        self._update_scope_state(new_scope_version=scope_version)
         self._replicate()
 
     def replicate_deleted_role(self):
@@ -540,3 +554,18 @@ class InventoryApiDualWriteHandler(BaseInventoryApiDualWriteHandler):
                     f"Failed to generate relations and mappings for role {self.role.name!r}, UUID: {self.role.uuid}"
                 ),
             )
+
+    def _update_scope_state(self, new_scope_version: int):
+        state = RoleScopeState.objects.filter(role=self.role).select_for_update().first()
+
+        if state is not None:
+            if state.scope_version_lower_bound > new_scope_version:
+                raise RuntimeError(
+                    f"Cannot decrease scope version of role (pk={self.role.pk!r}) "
+                    f"from {state.scope_version_lower_bound} to {new_scope_version}"
+                )
+
+            state.scope_version_lower_bound = new_scope_version
+            state.save(force_update=True)
+        else:
+            RoleScopeState.objects.create(role=self.role, scope_version_lower_bound=new_scope_version)
