@@ -130,6 +130,8 @@ def _make_role(
         admin_default=data.get("admin_default", False),
     )
 
+    resource_service.acquire_db_lock()
+
     # Taking a lock on the role prevents it from being assigned during seeding (since the dual-write handlers lock it
     # FOR SHARE). Doing this ensures that, once seeding the role has finished, all further assignments will see the
     # new permissions (and thus use them to compute the relevant scopes).
@@ -146,8 +148,6 @@ def _make_role(
     updated = False
 
     dual_write_handler = SeedingInventoryApiDualWriteHandler(role)
-
-    resource_service.acquire_db_lock()
 
     if created:
         if role.display_name != display_name:
