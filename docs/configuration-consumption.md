@@ -49,6 +49,10 @@ command's exit status to establish success.
 
 ## Role changes and relationship replication
 
+Role seeding first writes the six V2 platform roles in one transaction. If this
+step fails, it rolls back all six role writes. A successful rerun fills any gaps
+left by an earlier, partially committed seed.
+
 Roles are matched by name in the public tenant. A new role is created; an
 existing role is updated when its configured `version` differs from the stored
 version (the default is `1`). Change the version when changing a role's

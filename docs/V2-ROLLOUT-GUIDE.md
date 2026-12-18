@@ -37,8 +37,10 @@ In particular, use `v2_opted_in_at`, not `v2_write_activated_at` alone, for the 
 3. If the mapping is missing, use the authorized internal
    `POST /_private/api/utils/bootstrap_tenant/` with body `{"org_ids":["<org-id>"]}`. By default
    missing tenants return 404; do not use `create_missing` without explicit authorization. Bootstrap
-   creates the tenant mapping, root and default workspaces and replication events. It does not opt
-   the tenant in. Do not use `force=true` as a routine retry: it is rejected while relation
+   creates the tenant mapping, root and default workspaces and replication events. Before opt-in,
+   authorized role-binding list and by-subject GETs can already show the default grants from
+   bootstrap. These reads leave the opt-in state and binding tables unchanged.
+   Do not use `force=true` as a routine retry: it is rejected while relation
    replication is enabled due to custom-default-group race risk. The endpoint also supports
    `force_admin_only=true` for re-replicating admin defaults; see
    [`bootstrap_tenant`](../rbac/internal/views.py) before using it.

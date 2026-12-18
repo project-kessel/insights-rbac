@@ -669,8 +669,14 @@ def _sync_binding_mapping_to_role_binding(binding_mapping, role_binding):
 
 V2 opt-in creates default role bindings in the same transaction as the opt-in state change.
 If a required platform role, workspace, or public default group is missing, the transaction rolls back.
-The tenant can retry opt-in once the missing prerequisite is available. Role binding reads use
-the bindings already stored for the tenant.
+The tenant can retry opt-in once the missing prerequisite is available. Before opt-in, the
+role-binding list and by-subject GETs include the default grants from tenant bootstrap even when
+their local binding rows are missing. If some default bindings are already stored, the GETs
+use those rows and supply only the missing grants from bootstrap. Both GETs expand platform
+roles into seeded child roles and apply the same filters and pagination to both sources.
+For grants supplied by bootstrap,
+the by-subject `last_modified` uses the built-in workspace creation time. A custom default group
+replaces the platform user grants. After opt-in, both GETs use the tenant's stored bindings.
 
 The backfill is available through two interfaces:
 
@@ -688,7 +694,7 @@ A full run covers all opted-in tenants. Use the final run summary to verify that
 with zero failed and zero incomplete tenants.
 
 **Source:** [`role_binding/service.py`](../rbac/management/role_binding/service.py)
-(`create_default_bindings`),
+(`create_default_bindings`), [bootstrap reads](../rbac/management/role_binding/bootstrap_reads.py),
 [`backfill_role_bindings.py`](../rbac/internal/migrations/backfill_role_bindings.py).
 
 ### Default Binding Types

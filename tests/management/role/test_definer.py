@@ -1213,6 +1213,23 @@ class V2RoleSeedingTests(IdentityRequest):
                 self.assertIsInstance(platform_role, PlatformRoleV2)
                 self.assertEqual(platform_role.tenant, self.public_tenant)
 
+    def test_failed_platform_role_seed_rolls_back_and_can_retry(self):
+        """A failure while seeding admin roles must also roll back user roles."""
+        Group.objects.public_tenant_only().filter(platform_default=True).delete()
+        Group.objects.public_tenant_only().filter(admin_default=True).delete()
+        with self.settings(SYSTEM_ADMIN_TENANT_ROLE_UUID="invalid"), self.assertRaises(ValueError):
+            _seed_platform_roles()
+
+        self.assertFalse(PlatformRoleV2.objects.exists())
+        roles = _seed_platform_roles()
+        self.assertEqual(PlatformRoleV2.objects.count(), 6)
+        for access_type, group_set in (
+            (DefaultAccessType.USER, Group.platform_default_set()),
+            (DefaultAccessType.ADMIN, Group.admin_default_set()),
+        ):
+            policy = group_set.public_tenant_only().get().policies.get()
+            self.assertEqual(roles[access_type, Scope.DEFAULT].uuid, policy.uuid)
+
     def test_seed_platform_roles_with_correct_names(self):
         """Test that platform roles are created with correct names."""
         seed_group()

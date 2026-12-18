@@ -552,13 +552,15 @@ def _seed_v2_role_from_v1(v1_role, display_name, description, public_tenant, pla
         raise
 
 
+@transaction.atomic
 def _seed_platform_roles():
-    """Create the 6 platform roles (3 scopes × 2 access types).
+    """Seed all six platform roles in one transaction (3 scopes × 2 access types).
 
     Raises RuntimeError if not all platform roles could be created.
     """
     public_tenant = Tenant.objects.get(tenant_name="public")
-    policy_service = GlobalPolicyIdService.shared()
+    # Keep policy UUIDs local to this transaction in case newly seeded groups roll back.
+    policy_service = GlobalPolicyIdService()
 
     platform_roles = {}
 
@@ -575,7 +577,7 @@ def _seed_platform_roles():
                 # Create the default groups
                 seed_group()
 
-                policy_service = GlobalPolicyIdService.shared()
+                policy_service = GlobalPolicyIdService()
                 platform_role = _create_single_platform_role(access_type, scope, policy_service, public_tenant)
                 platform_roles[(access_type, scope)] = platform_role
 

@@ -18,10 +18,12 @@ import contextlib
 from typing import Optional
 from unittest.mock import ANY, patch
 
+from django.db import transaction
 from django.test import override_settings
 from django.urls import reverse
 from management.exceptions import DefaultBindingPrerequisiteError
-from management.group.platform import DefaultGroupNotAvailableError
+from management.group.platform import DefaultGroupNotAvailableError, GlobalPolicyIdService
+from management.models import Group
 from management.role_binding.service import RoleBindingService
 from management.tenant_mapping.model import TenantMapping
 from management.tenant_mapping.v2_activation import is_v2_opted_in, set_v2_opt_in_state
@@ -161,6 +163,49 @@ class OptInViewSetTest(IdentityRequest):
                 self.assertEqual(response.status_code, status.HTTP_500_INTERNAL_SERVER_ERROR)
                 self.assertEqual(response.json()["errors"], [{"detail": detail, "source": "detail", "status": "500"}])
                 self.assertFalse(is_v2_opted_in(self.tenant))
+
+    def test_opt_in_missing_default_group_cold_cache(self):
+        """With cold cache, opt-in failure identifies whether the admin or platform default group is missing."""
+        for is_admin, expected_detail in (
+            (True, "Admin default group not available"),
+            (False, "Platform default group not available"),
+        ):
+            with self.subTest(is_admin=is_admin), transaction.atomic():
+                GlobalPolicyIdService.clear_shared()
+                group_set = Group.admin_default_set() if is_admin else Group.platform_default_set()
+                group_set.public_tenant_only().delete()
+                with self._assert_increment(rbac_v2_optin_total, result="error"):
+                    response = self._send_opt_in_request()
+                self.assertEqual(response.status_code, status.HTTP_500_INTERNAL_SERVER_ERROR)
+                self.assertEqual(
+                    response.json()["errors"],
+                    [{"detail": expected_detail, "source": "detail", "status": "500"}],
+                )
+                self.assertFalse(is_v2_opted_in(self.tenant))
+                transaction.set_rollback(True)
+
+    def test_opt_in_missing_default_group_warm_cache(self):
+        """With warm cache, opt-in failure identifies whether the admin or platform default group is missing."""
+        for is_admin, group_name in ((True, "admin"), (False, "platform")):
+            with self.subTest(is_admin=is_admin), transaction.atomic():
+                GlobalPolicyIdService.clear_shared()
+                service = GlobalPolicyIdService.shared()
+                service.platform_default_policy_uuid()
+                service.admin_default_policy_uuid()
+
+                group_set = Group.admin_default_set() if is_admin else Group.platform_default_set()
+                group_set.public_tenant_only().delete()
+                with self._assert_increment(rbac_v2_optin_total, result="error"):
+                    response = self._send_opt_in_request()
+                self.assertEqual(response.status_code, status.HTTP_500_INTERNAL_SERVER_ERROR)
+                errors = response.json()["errors"]
+                self.assertEqual(len(errors), 1)
+                self.assertIn(
+                    f"Public {group_name} default group matching query does not exist",
+                    errors[0]["detail"],
+                )
+                self.assertFalse(is_v2_opted_in(self.tenant))
+                transaction.set_rollback(True)
 
     def _assert_ineligible_response(self, request_fn, status_code: int):
         group = self.fixture.new_group("a group", self.tenant, ["p1"])[0]

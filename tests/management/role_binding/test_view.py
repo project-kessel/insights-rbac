@@ -39,6 +39,7 @@ from management.role.definer import seed_permissions, seed_roles
 from management.role.platform import platform_v2_role_uuid_for
 from management.role.v2_model import PlatformRoleV2, RoleV2, SeededRoleV2
 from management.role.v2_service import RoleV2Service
+from management.role_binding.bootstrap_reads import include_bootstrap_grants
 from management.role_binding.model import RoleBinding, RoleBindingGroup, RoleBindingPrincipal
 from management.role_binding.service import API_PRINCIPAL_SOURCE, RoleBindingService
 from management.subject import SubjectType
@@ -46,7 +47,7 @@ from management.tenant_mapping.model import DefaultAccessType, TenantMapping
 from management.tenant_mapping.v2_activation import set_v2_opt_in_state
 from management.tenant_service.v2 import V2TenantBootstrapService
 from management.utils import STATUS_PROBLEM_TYPES
-from migration_tool.in_memory_tuples import InMemoryRelationReplicator
+from migration_tool.in_memory_tuples import InMemoryRelationReplicator, InMemoryTuples
 from rest_framework import status
 from rest_framework.test import APIClient
 from tests.identity_request import IdentityRequest, TransactionalIdentityRequest
@@ -3227,8 +3228,8 @@ class RoleBindingViewSetTest(IdentityRequest):
 
 
 @override_settings(V2_APIS_ENABLED=True, ATOMIC_RETRY_DISABLED=True)
-class DefaultBindingsAPITests(TestCase):
-    """Test default role bindings created at V2 opt-in."""
+class DefaultBindingsAPITests(IdentityRequest):
+    """Test default role bindings before and after V2 opt-in."""
 
     def setUp(self):
         """Set up test data for each test."""
@@ -3250,14 +3251,12 @@ class DefaultBindingsAPITests(TestCase):
         # Use a unique org_id to avoid conflicts when running tests in parallel
         unique_org_id = f"test-default-bindings-api-{uuid.uuid4().hex[:8]}"
 
-        self.replicator = InMemoryRelationReplicator()
+        self.replicator = InMemoryRelationReplicator(InMemoryTuples())
         self.bootstrap_service = V2TenantBootstrapService(self.replicator)
         bootstrapped = self.bootstrap_service.new_bootstrapped_tenant(unique_org_id)
         self.tenant = bootstrapped.tenant
         self.mapping = bootstrapped.mapping
         self.default_workspace = bootstrapped.default_workspace
-
-        set_v2_opt_in_state(self.tenant, True)
 
         # Set up API client with proper headers
         self.client = APIClient()
@@ -3298,6 +3297,7 @@ class DefaultBindingsAPITests(TestCase):
         Workspace.objects.filter(tenant=self.tenant, type=Workspace.Types.ROOT).delete()
         TenantMapping.objects.filter(tenant=self.tenant).delete()
         self.tenant.delete()
+        super().tearDown()
 
     def _get_by_subject_url(self):
         """Get the by-subject URL."""
@@ -3308,6 +3308,84 @@ class DefaultBindingsAPITests(TestCase):
         binding_uuids = [self.mapping.default_role_binding_uuid_for(access_type, s) for s in CONCRETE_SCOPES]
         return RoleBinding.objects.filter(uuid__in=binding_uuids).count()
 
+    def test_union_page_prefetches_bootstrap_grant(self):
+        """A PostgreSQL UNION page and its group prefetch both see the bootstrap grant."""
+        binding_id = self.mapping.default_role_binding_uuid_for(DefaultAccessType.ADMIN, Scope.DEFAULT)
+        group = Group.admin_default_set().public_tenant_only().get()
+        bindings = RoleBinding.objects.filter(tenant=self.tenant).prefetch_related("group_entries")
+        self.assertFalse(bindings.exists())
+        workspace_grant = bindings.filter(uuid=binding_id)
+        page = workspace_grant.union(bindings.filter(resource_type="tenant")).order_by("-resource_type")[:1]
+        with include_bootstrap_grants(self.tenant):
+            (binding,) = list(page)
+
+        self.assertEqual(binding.uuid, binding_id)
+        self.assertEqual([entry.group_id for entry in binding.group_entries.all()], [group.pk])
+
+    @patch(
+        "management.permissions.role_binding_access.RoleBindingKesselAccessPermission.has_permission",
+        return_value=True,
+    )
+    def test_bootstrap_grants_visible_before_opt_in(self, mock_permission):
+        """Both GETs paginate stored and bootstrap-only grants together without changing bindings."""
+        params = {
+            "resource_type": "workspace",
+            "resource_id": str(self.default_workspace.id),
+            "exclude_sources": "indirect",
+        }
+        expected = []
+        for access_type, group in (
+            (DefaultAccessType.USER, Group.platform_default_set().public_tenant_only().get()),
+            (DefaultAccessType.ADMIN, Group.admin_default_set().public_tenant_only().get()),
+        ):
+            binding_id = self.mapping.default_role_binding_uuid_for(access_type, Scope.DEFAULT)
+            self.assertTrue(
+                any(
+                    rel.resource.id == params["resource_id"]
+                    and rel.relation == "binding"
+                    and rel.subject.subject.id == str(binding_id)
+                    for rel in self.replicator.store
+                )
+            )
+            parent_id = platform_v2_role_uuid_for(access_type, Scope.DEFAULT, GlobalPolicyIdService.shared())
+            parent = PlatformRoleV2.objects.get(uuid=parent_id)
+            child = SeededRoleV2.objects.create(tenant=group.tenant, name=f"{access_type} test role")
+            parent.children.set([child])
+            expected.append((str(group.uuid), str(child.uuid)))
+            if access_type == DefaultAccessType.USER:
+                binding = RoleBinding.objects.create(
+                    uuid=binding_id,
+                    role=parent,
+                    tenant=self.tenant,
+                    resource_type=params["resource_type"],
+                    resource_id=params["resource_id"],
+                )
+                RoleBindingGroup.objects.create(binding=binding, group=group)
+
+        bindings = RoleBinding.objects.filter(tenant=self.tenant)
+        stored_ids = set(bindings.values_list("uuid", flat=True))
+        self.assertIsNone(self.mapping.v2_opted_in_at)
+        self.assertEqual(
+            stored_ids, {self.mapping.default_role_binding_uuid_for(DefaultAccessType.USER, Scope.DEFAULT)}
+        )
+        for action in ("list", "by-subject"):
+            with self.subTest(action=action):
+                url = reverse(f"v2_management:role-bindings-{action}")
+                response = self.client.get(url, {**params, "limit": 1}, **self.headers)
+                grants = []
+                for page in range(2):
+                    self.assertEqual(response.status_code, status.HTTP_200_OK)
+                    data = response.json()
+                    (item,) = data["data"]
+                    roles = [item["role"]] if action == "list" else item["roles"]
+                    grants.extend((item["subject"]["id"], role["id"]) for role in roles)
+                    if page == 0:
+                        self.assertTrue(data["links"]["next"])
+                        response = self.client.get(data["links"]["next"], **self.headers)
+                self.assertIsNone(data["links"]["next"])
+                self.assertCountEqual(grants, expected)
+                self.assertEqual(set(bindings.values_list("uuid", flat=True)), stored_ids)
+
     @skip("Flaky: fails intermittently in CI when tests run in parallel due to test isolation issues")
     @patch(
         "management.permissions.role_binding_access.RoleBindingKesselAccessPermission.has_permission",
@@ -3315,6 +3393,7 @@ class DefaultBindingsAPITests(TestCase):
     )
     def test_api_expands_default_bindings_to_seeded_roles(self, mock_permission):
         """Verify that the API expands platform roles to their children."""
+        set_v2_opt_in_state(self.tenant, True)
 
         # Call the API
         url = self._get_by_subject_url()
@@ -3399,17 +3478,23 @@ class DefaultBindingsAPITests(TestCase):
             system=False,
         )
 
-        # Opt in again with the custom group in place and no existing bindings.
-        set_v2_opt_in_state(self.tenant, False)
-        RoleBinding.objects.filter(tenant=self.tenant).delete()
+        url = self._get_by_subject_url()
+        params = {
+            "resource_id": str(self.default_workspace.id),
+            "resource_type": "workspace",
+            "exclude_sources": "indirect",
+        }
+        response = self.client.get(url, params, **self.headers)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            [item["subject"]["id"] for item in response.json()["data"]],
+            [str(Group.admin_default_set().public_tenant_only().get().uuid)],
+        )
+        self.assertFalse(RoleBinding.objects.filter(tenant=self.tenant).exists())
         set_v2_opt_in_state(self.tenant, True)
 
         # Call the API
-        url = self._get_by_subject_url()
-        response = self.client.get(
-            f"{url}?resource_id={self.default_workspace.id}&resource_type=workspace",
-            **self.headers,
-        )
+        response = self.client.get(url, params, **self.headers)
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
 
@@ -3418,6 +3503,7 @@ class DefaultBindingsAPITests(TestCase):
 
     def test_delete_user_default_bindings(self):
         """Test that delete_user_default_bindings removes USER bindings."""
+        set_v2_opt_in_state(self.tenant, True)
         # Verify bindings exist
         self.assertEqual(self._count_default_bindings(DefaultAccessType.USER), 3)
         self.assertEqual(self._count_default_bindings(DefaultAccessType.ADMIN), 3)
@@ -3431,6 +3517,7 @@ class DefaultBindingsAPITests(TestCase):
 
     def test_restore_user_default_bindings(self):
         """Test that restore_user_default_bindings recreates USER bindings."""
+        set_v2_opt_in_state(self.tenant, True)
         # Delete USER bindings (simulating custom group creation)
         self.service.delete_user_default_bindings()
         self.assertEqual(self._count_default_bindings(DefaultAccessType.USER), 0)

@@ -147,8 +147,9 @@ class V2ActivationTests(TestCase):
                 lock_tenant_version(unbootstrapped)
 
 
-class V2OptInTests(TestCase):
+class V2OptInTests(IdentityRequest):
     def setUp(self):
+        super().setUp()
         seed_default_binding_roles_for_v2_test()
         self.fixture = RbacFixture()
         self.bootstrapped = self.fixture.new_tenant(org_id="activation-test-org")
