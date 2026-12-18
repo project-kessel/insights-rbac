@@ -188,7 +188,47 @@ Red Hat system notifications are not sent by the seeding run. The handlers call 
 - Delivery is at least once up to Kafka broker acknowledgment (`acks=all`); it does not guarantee processing by the Notifications consumer. The worker flushes the producer, checks every send future, and commits the cursor only through tenants whose every event was acknowledged. A failed future, flush timeout, or interrupted worker leaves an earlier cursor for retry. A retry can duplicate messages that Kafka already accepted.
 - A failed run leaves the delivery `active` and retries on later beat ticks with exponential backoff from 1 minute to 15 minutes. Five consecutive failures and every later failure emit an error log with the delivery id, failure count, and tenant cursor. Successful progress resets the failure count. Only `done` deliveries are deleted with their events after 7 days; older `failed` deliveries from a previous worker version are resumed instead of deleted.
 
-The rate setting is a batch-sizing target, not a hard per-minute limit: a batch always sends all events for at least one tenant, so it exceeds the target when a delivery has more events than the configured rate.
+`NOTIFICATIONS_RH_SUMMARY_ENABLED` defaults to `False`. When disabled, delivery sends the same five legacy RH event
+types and payloads. When enabled, `build_rh_summary(events)` in `notification_handlers.py` builds one
+`rh-roles-updated-summary` message per ready non-public tenant per delivery; the five legacy messages are not sent.
+The existing delivery boundary after the settle window defines the summary. If an active delivery has zero queued
+events, the worker marks it done immediately and sends no messages.
+
+The summary payload contains `username: "Red Hat"`, six always-present lists (`roles_created`, `roles_updated`,
+`roles_added_to_default_access`, `roles_removed_from_default_access`, `roles_added_to_default_admin_access`,
+`roles_removed_from_default_admin_access`), and booleans `default_access_changed` and `default_admin_access_changed`.
+Every role entry contains `name`, `uuid`, `platform_default` and `admin_default`. Creation events populate
+`roles_created`, and either update event populates `roles_updated`; a role created anywhere in the delivery is omitted
+from updates. Membership additions and removals populate the corresponding lists according to the group's two default
+flags, evaluated independently. Each list deduplicates by UUID in first-occurrence order, keeping additions and
+removals separate. The Default access indicator is true when either of its membership lists is nonempty or an emitted
+updated role has `platform_default=True`; the Default admin access indicator follows the same rule for `admin_default`.
+Creation alone does not set either indicator, and both may be false. See
+[kafka-outbound-events.md](kafka-outbound-events.md#red-hat-system-role--group-events) for the JSON payload and full mapping.
+
+Handlers store role flags and, for membership changes, group flags under `rh_context` in a copy of the event's
+JSON payload. They capture the flags in the change transaction in both delivery modes. Summaries use these snapshots.
+For events without snapshots, the worker looks up public roles and groups in bulk at the start of each summary batch.
+If seeding changes a public record between batches, later tenants can receive different flags for that event.
+Each batch preserves event-provided names and UUIDs and treats missing records' flags as false.
+A delivery may mix both event formats.
+Legacy sends strip `rh_context` from a copy of the payload. Summary sends select the public fields explicitly.
+Both preserve stored snapshots for retries and mode changes. Deleted system roles still do not generate notifications.
+The existing enablement and `skip_rh_notifications` guards still apply.
+
+For rollout, first deploy a reader-only release that strips `rh_context` from legacy sends and still queues the old
+payload format. Drain all workers that forward payloads verbatim before deploying producers that write snapshots.
+Keep the reader-only release as the rollback target while any snapshot-bearing events await delivery or retry.
+
+The worker reads the mode at each batch boundary. Summary mode selects up to `max(1, NOTIFICATIONS_RH_RATE_PER_MINUTE)`
+eligible tenants. Sending can stop earlier at the quiet window or on a send failure. A mode switch changes the next
+batch's format and size. The worker resumes strictly after the committed tenant cursor and skips tenants at or below
+it. If Kafka accepted one legacy event for the next tenant before another failed, a retry in summary mode can send
+that tenant a summary as well. Kafka can then contain both formats for the same tenant and delivery.
+
+Both modes use the same settle window, advisory lock, broker acknowledgments, retries and retention. In legacy mode,
+the worker sends whole tenants, so one tenant's events can exceed the configured rate. The Notifications team owns
+the email template and subscription migration. RBAC continues to support the legacy event types.
 
 **Team decision for Libor/JayZ:** Confirm the indefinite retry policy (15-minute backoff cap, error logs starting at five consecutive failures), whether it needs a Prometheus alert for active deliveries stalled at the same cursor, and whether the five-minute settle delay fits seeding duration. Until then the worker keeps retrying; no manual requeue is needed after a temporary Kafka outage.
 
@@ -217,6 +257,7 @@ Env vars: `READ_YOUR_WRITES_WORKSPACE_ENABLED`, `READ_YOUR_WRITES_CHANNEL`, `REA
 | `KAFKA_ENABLED` | `False` | Enables Kafka producer/consumer |
 | `NOTIFICATIONS_ENABLED` | `False` | Enables custom resource notifications |
 | `NOTIFICATIONS_RH_ENABLED` | `False` | Enables RH system notifications |
+| `NOTIFICATIONS_RH_SUMMARY_ENABLED` | `False` | Sends one summary per organization per delivery instead of individual RH events |
 | `NOTIFICATIONS_RH_RATE_PER_MINUTE` | `3000` | Target RH notification messages per batch; not a hard per-minute limit |
 | `NOTIFICATIONS_RH_QUIET_START` / `NOTIFICATIONS_RH_QUIET_END` | `23:30` / `00:30` | UTC quiet window (HH:MM) with no RH notification sending |
 | `BYPASS_BOP_VERIFICATION` | `False` | Skips BOP calls, uses local DB |
