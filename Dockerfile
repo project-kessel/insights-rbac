@@ -58,8 +58,10 @@ ARG GROUP_ID=1001
 RUN python3.12 -m venv /pipenv-venv
 ENV PATH="/pipenv-venv/bin:$PATH"
 # Install pipenv into the virtual env
+# pip >= 26.2.2 required: older pip bundles compromised eMudhra
+# certificates via certifi (CVE-2026-133949)
 RUN \
-    pip install --upgrade "pip>=26.1.2" && \
+    pip install --upgrade "pip>=26.2.2" && \
     pip install pipenv
 
 WORKDIR ${APP_ROOT}
@@ -72,6 +74,9 @@ ENV PG_CONFIG=/usr/bin/pg_config
 RUN \
     # install the dependencies into the working dir (i.e. ${APP_ROOT}/.venv)
     pipenv install --deploy && \
+    # upgrade the old pip virtualenv seeds into the app venv; it bundles a
+    # vulnerable certifi (CVE-2026-133949) and is what ships in the image
+    ${APP_ROOT}/.venv/bin/pip install --upgrade "pip>=26.2.2" && \
     # delete the pipenv cache
     pipenv --clear
 

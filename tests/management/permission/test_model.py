@@ -21,6 +21,9 @@ from unittest import TestCase
 from management.models import Permission
 from management.permission.model import PermissionValue
 from tests.identity_request import IdentityRequest
+from tests.v2_util import get_or_create_test_permission
+
+from api.models import Tenant
 
 INVALID_PERMISSION_TUPLES = [
     # Invalid due to None.
@@ -151,8 +154,8 @@ class PermissionModelTests(IdentityRequest):
         """Set up the permission model tests."""
         super().setUp()
 
-        self.dependency_permission = Permission.objects.create(permission="rbac:roles:read", tenant=self.tenant)
-        self.permission = Permission.objects.create(permission="rbac:roles:write", tenant=self.tenant)
+        self.dependency_permission = get_or_create_test_permission("rbac:roles:read")
+        self.permission = get_or_create_test_permission("rbac:roles:write")
         self.permission.save()
         self.permission.permissions.add(self.dependency_permission)
 
@@ -168,3 +171,32 @@ class PermissionModelTests(IdentityRequest):
         self.assertEqual(self.permission.permission, "rbac:roles:write")
         self.assertEqual(list(self.permission.permissions.all()), [self.dependency_permission])
         self.assertEqual(list(self.dependency_permission.requiring_permissions.all()), [self.permission])
+
+    def test_get_or_create_test_permission_defaults_to_public(self):
+        """Test that get_or_create_test_permission defaults to public tenant."""
+        perm = get_or_create_test_permission("test:default_tenant:read")
+        public_tenant = Tenant.objects.get(tenant_name="public")
+        self.assertEqual(perm.tenant, public_tenant)
+
+    def test_get_or_create_test_permission_supports_custom_tenant(self):
+        """Verify that get_or_create_test_permission respects an explicit tenant argument."""
+        custom_tenant = Tenant.objects.create(tenant_name="custom_org", org_id="88888", ready=True)
+        try:
+            perm = get_or_create_test_permission("custom:resource:read", tenant=custom_tenant)
+            self.assertEqual(perm.tenant, custom_tenant)
+        finally:
+            custom_tenant.delete()
+
+    def test_get_or_create_test_permission_reassigns_tenant_if_already_exists(self):
+        """Verify that get_or_create_test_permission updates tenant if permission already exists."""
+        custom_tenant = Tenant.objects.create(tenant_name="custom_org_2", org_id="88889", ready=True)
+        try:
+            perm = get_or_create_test_permission("reassign:resource:read")
+            public_tenant = Tenant.objects.get(tenant_name="public")
+            self.assertEqual(perm.tenant, public_tenant)
+
+            perm_updated = get_or_create_test_permission("reassign:resource:read", tenant=custom_tenant)
+            self.assertEqual(perm_updated.id, perm.id)
+            self.assertEqual(perm_updated.tenant, custom_tenant)
+        finally:
+            custom_tenant.delete()
