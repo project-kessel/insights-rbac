@@ -804,7 +804,11 @@ class RoleBindingService:
             group_set = (
                 Group.admin_default_set() if access_type == DefaultAccessType.ADMIN else Group.platform_default_set()
             )
-            group = group_set.public_tenant_only().get()
+            try:
+                group = group_set.public_tenant_only().get()
+            except Group.DoesNotExist as e:
+                group_name = "admin" if access_type == DefaultAccessType.ADMIN else "platform"
+                raise Group.DoesNotExist(f"Public {group_name} default group matching query does not exist.") from e
             self._public_default_groups[access_type] = group
 
         return group

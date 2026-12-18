@@ -3231,7 +3231,7 @@ class RoleBindingViewSetTest(IdentityRequest):
 
 
 @override_settings(V2_APIS_ENABLED=True, ATOMIC_RETRY_DISABLED=True)
-class DefaultBindingsAPITests(TestCase):
+class DefaultBindingsAPITests(IdentityRequest):
     """Test default role bindings created at V2 opt-in."""
 
     def setUp(self):
@@ -3302,6 +3302,7 @@ class DefaultBindingsAPITests(TestCase):
         Workspace.objects.filter(tenant=self.tenant, type=Workspace.Types.ROOT).delete()
         TenantMapping.objects.filter(tenant=self.tenant).delete()
         self.tenant.delete()
+        super().tearDown()
 
     def _get_by_subject_url(self):
         """Get the by-subject URL."""

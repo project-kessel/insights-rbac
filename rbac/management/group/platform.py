@@ -75,7 +75,7 @@ class GlobalPolicyIdService:
                 self._platform_default_uuid = policy.uuid
             return self._platform_default_uuid
         except Group.DoesNotExist as e:
-            raise DefaultGroupNotAvailableError() from e
+            raise DefaultGroupNotAvailableError("Platform default group not available") from e
 
     def admin_default_policy_uuid(self) -> UUID:
         """
@@ -91,4 +91,4 @@ class GlobalPolicyIdService:
                 self._admin_default_uuid = policy.uuid
             return self._admin_default_uuid
         except Group.DoesNotExist as e:
-            raise DefaultGroupNotAvailableError() from e
+            raise DefaultGroupNotAvailableError("Admin default group not available") from e
