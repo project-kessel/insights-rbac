@@ -128,7 +128,7 @@ class PermissionServiceTests(IdentityRequest):
     def test_get_visible_permissions_returns_all_tenants(self):
         """Test that get_visible_permissions includes permissions from all tenants."""
         other_tenant = Tenant.objects.create(tenant_name="other_org", org_id="99999", ready=True)
-        other_perm = get_or_create_test_permission("other:resource:read")
+        other_perm = get_or_create_test_permission("other:resource:read", tenant=other_tenant)
 
         result = list(self.service.get_visible_permissions())
 
