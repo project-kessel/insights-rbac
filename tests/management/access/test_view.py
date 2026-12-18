@@ -23,12 +23,13 @@ from django.test.utils import override_settings
 from django.urls import reverse
 from django.utils import timezone
 from management.cache import TenantCache
-from management.models import Access, Group, Permission, Policy, Principal, ResourceDefinition, Role, Workspace
 from management.inventory_replicator.noop_replicator import NoopReplicator
+from management.models import Access, Group, Permission, Policy, Principal, ResourceDefinition, Role, Workspace
 from management.tenant_service.v2 import V2TenantBootstrapService
 from rest_framework import status
 from rest_framework.test import APIClient
 from tests.identity_request import IdentityRequest
+from tests.v2_util import get_or_create_test_permission
 
 from api.models import CrossAccountRequest, Tenant, User
 
@@ -72,8 +73,8 @@ class AccessViewTests(IdentityRequest):
         self.test_group.save()
         self.test_group.principals.add(self.test_principal)
         self.test_group.save()
-        self.test_permission = Permission.objects.create(permission="app:test_*:test_*", tenant=self.test_tenant)
-        Permission.objects.create(permission="app:test_foo:test_bar", tenant=self.test_tenant)
+        self.test_permission = get_or_create_test_permission("app:test:*")
+        get_or_create_test_permission("app:test_foo:test_bar")
         user_data = {"username": "test_user", "email": "test@gmail.com"}
         request_context = self._create_request_context(
             {"account_id": "1111111", "tenant_name": "acct1111111", "org_id": "100001"}, user_data, is_org_admin=True
@@ -99,8 +100,8 @@ class AccessViewTests(IdentityRequest):
         self.group.save()
         self.group.principals.add(self.principal)
         self.group.save()
-        self.permission = Permission.objects.create(permission="app:*:*", tenant=self.tenant)
-        Permission.objects.create(permission="app:foo:bar", tenant=self.tenant)
+        self.permission = get_or_create_test_permission("app:*:*")
+        get_or_create_test_permission("app:foo:bar")
         tenant_root_workspace, _ = Workspace.objects.get_or_create(
             tenant=self.tenant,
             type=Workspace.Types.ROOT,
@@ -169,7 +170,7 @@ class AccessViewTests(IdentityRequest):
 
     def create_platform_default_resource(self):
         """Setup default group and role."""
-        default_permission = Permission.objects.create(permission="default:*:*", tenant=self.tenant)
+        default_permission = get_or_create_test_permission("default:*:*")
         default_role = Role.objects.create(name="default role", platform_default=True, system=True, tenant=self.tenant)
         default_access = Access.objects.create(permission=default_permission, role=default_role, tenant=self.tenant)
         default_policy = Policy.objects.create(name="default policy", system=True, tenant=self.tenant)
@@ -181,7 +182,7 @@ class AccessViewTests(IdentityRequest):
 
     def create_role_and_permission(self, role_name, permission, system=False):
         role = Role.objects.create(name=role_name, tenant=self.tenant, system=system)
-        assigned_permission = Permission.objects.create(permission=permission, tenant=self.tenant)
+        assigned_permission = get_or_create_test_permission(permission)
         access = Access.objects.create(role=role, permission=assigned_permission, tenant=self.tenant)
         return role
 
@@ -265,8 +266,8 @@ class AccessViewTests(IdentityRequest):
         headers_sa = request_context_sa_principal["request"].META
 
         # Create a custom role with 2 permissions
-        p1 = Permission.objects.create(permission="my_appA:resource_A:*", tenant=self.tenant)
-        p2 = Permission.objects.create(permission="my_appB:resource_B:*", tenant=self.tenant)
+        p1 = get_or_create_test_permission("my_appA:resource_A:*")
+        p2 = get_or_create_test_permission("my_appB:resource_B:*")
         access_data = [
             {"permission": "my_appA:resource_A:*", "resourceDefinitions": []},
             {"permission": "my_appB:resource_B:*", "resourceDefinitions": []},
@@ -535,9 +536,7 @@ class AccessViewTests(IdentityRequest):
 
         # create system role with access
         system_role = Role.objects.create(name="Test Role one", tenant=self.public_tenant, system=True)
-        assigned_permission = Permission.objects.create(
-            permission="test:assigned:permission1", tenant=self.public_tenant
-        )
+        assigned_permission = get_or_create_test_permission("test:assigned:permission1")
         Access.objects.create(role=system_role, permission=assigned_permission, tenant=self.tenant)
 
         cross_account_request = CrossAccountRequest.objects.create(
@@ -550,9 +549,7 @@ class AccessViewTests(IdentityRequest):
 
         # create non-system role with access and same name as system role
         role = Role.objects.create(name="Test Role one", tenant=self.tenant, system=False)
-        assigned_permission = Permission.objects.create(
-            permission="test:assigned:permission2", tenant=self.public_tenant
-        )
+        assigned_permission = get_or_create_test_permission("test:assigned:permission2")
         Access.objects.create(role=role, permission=assigned_permission, tenant=self.tenant)
 
         # Create cross_account principal and role, permission in the account
@@ -1133,12 +1130,8 @@ class AccessViewTests(IdentityRequest):
     def test_get_access_filters_blocked_permissions_for_v1(self):
         """Test that blocked permissions are filtered out in v1 access endpoint."""
         # Create a role with both blocked and non-blocked permissions
-        blocked_permission = Permission.objects.create(
-            permission="test_app:resource:blocked_action", tenant=self.tenant
-        )
-        allowed_permission = Permission.objects.create(
-            permission="test_app:resource:allowed_action", tenant=self.tenant
-        )
+        blocked_permission = get_or_create_test_permission("test_app:resource:blocked_action")
+        allowed_permission = get_or_create_test_permission("test_app:resource:allowed_action")
 
         role = Role.objects.create(name="test_role_with_blocked", tenant=self.tenant)
         Access.objects.create(role=role, permission=blocked_permission, tenant=self.tenant)
@@ -1168,9 +1161,9 @@ class AccessViewTests(IdentityRequest):
     def test_get_access_filters_multiple_blocked_permissions(self):
         """Test that multiple blocked permissions are all filtered out."""
         # Create permissions
-        blocked1 = Permission.objects.create(permission="test_app:resource:blocked1", tenant=self.tenant)
-        blocked2 = Permission.objects.create(permission="test_app:resource:blocked2", tenant=self.tenant)
-        allowed = Permission.objects.create(permission="test_app:resource:allowed", tenant=self.tenant)
+        blocked1 = get_or_create_test_permission("test_app:resource:blocked1")
+        blocked2 = get_or_create_test_permission("test_app:resource:blocked2")
+        allowed = get_or_create_test_permission("test_app:resource:allowed")
 
         role = Role.objects.create(name="test_role_multi_blocked", tenant=self.tenant)
         Access.objects.create(role=role, permission=blocked1, tenant=self.tenant)
@@ -1199,8 +1192,8 @@ class AccessViewTests(IdentityRequest):
     @override_settings(V1_ROLE_PERMISSION_BLOCK_LIST=[])
     def test_get_access_returns_all_permissions_when_block_list_empty(self):
         """Test that all permissions are returned when block list is empty."""
-        permission1 = Permission.objects.create(permission="test_app:resource:action1", tenant=self.tenant)
-        permission2 = Permission.objects.create(permission="test_app:resource:action2", tenant=self.tenant)
+        permission1 = get_or_create_test_permission("test_app:resource:action1")
+        permission2 = get_or_create_test_permission("test_app:resource:action2")
 
         role = Role.objects.create(name="test_role_no_block", tenant=self.tenant)
         Access.objects.create(role=role, permission=permission1, tenant=self.tenant)
@@ -1228,12 +1221,8 @@ class AccessViewTests(IdentityRequest):
     @patch("management.cache.AccessCache.save_policy", return_value=None)
     def test_get_access_blocked_permissions_not_cached(self, mock_save_policy, mock_get_policy):
         """Test that blocked permissions are filtered before caching."""
-        blocked_permission = Permission.objects.create(
-            permission="test_app:resource:blocked_action", tenant=self.tenant
-        )
-        allowed_permission = Permission.objects.create(
-            permission="test_app:resource:allowed_action", tenant=self.tenant
-        )
+        blocked_permission = get_or_create_test_permission("test_app:resource:blocked_action")
+        allowed_permission = get_or_create_test_permission("test_app:resource:allowed_action")
 
         role = Role.objects.create(name="test_role_cache_block", tenant=self.tenant)
         Access.objects.create(role=role, permission=blocked_permission, tenant=self.tenant)
@@ -1296,7 +1285,7 @@ class AccessViewTests(IdentityRequest):
     @patch("management.access.view.is_v2_access_check_required_for_request", return_value=True)
     def test_access_v2_tenant_allowed_app_returns_data(self, _mock_v2):
         """V2 orgs can query /access for applications in V2_MIGRATION_APP_EXCLUDE_LIST."""
-        perm_legacy = Permission.objects.create(permission="legacy_app:*:*", tenant=self.tenant)
+        perm_legacy = get_or_create_test_permission("legacy_app:*:*")
         role = Role.objects.create(name="legacy_role", tenant=self.tenant)
         Access.objects.create(role=role, permission=perm_legacy, tenant=self.tenant)
         policy = Policy.objects.create(name="legacy_policy", tenant=self.tenant)

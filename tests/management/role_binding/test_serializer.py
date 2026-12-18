@@ -21,7 +21,6 @@ from datetime import datetime, timezone
 from unittest.mock import Mock, patch
 
 from django.test import TestCase, override_settings
-
 from management.models import (
     Group,
     Permission,
@@ -50,6 +49,7 @@ from management.role_binding.service import ExcludeSources, UpdateRoleBindingRes
 from management.subject.model import SubjectType
 from management.utils import FieldSelection
 from tests.identity_request import IdentityRequest
+from tests.v2_util import get_or_create_test_permission
 
 # Sentinel value used to signal that a key should be removed from test data.
 _REMOVE = object()
@@ -71,10 +71,7 @@ class RoleBindingByGroupSerializerTest(IdentityRequest):
         """Set up test data."""
         super().setUp()
 
-        self.permission = Permission.objects.create(
-            permission="app:resource:read",
-            tenant=self.tenant,
-        )
+        self.permission = get_or_create_test_permission("app:resource:read")
 
         self.role = RoleV2.objects.create(
             name="test_role",
@@ -1382,10 +1379,7 @@ class RoleBindingListOutputSerializerTest(IdentityRequest):
         """Set up test data."""
         super().setUp()
 
-        self.permission = Permission.objects.create(
-            permission="app:resource:read",
-            tenant=self.tenant,
-        )
+        self.permission = get_or_create_test_permission("app:resource:read")
 
         self.role = RoleV2.objects.create(
             name="test_role",
@@ -1803,7 +1797,7 @@ class BatchCreateRequestSerializerTests(IdentityRequest):
     def setUp(self):
         """Set up test data."""
         super().setUp()
-        self.permission = Permission.objects.create(permission="app:resource:read", tenant=self.tenant)
+        self.permission = get_or_create_test_permission("app:resource:read")
         self.role_service = RoleV2Service()
         self.role = self.role_service.create(
             name="test_role",
@@ -2493,10 +2487,7 @@ class RoleBindingUserSubjectSerializerTest(IdentityRequest):
         """Set up test data."""
         super().setUp()
 
-        self.permission = Permission.objects.create(
-            permission="app:resource:read",
-            tenant=self.tenant,
-        )
+        self.permission = get_or_create_test_permission("app:resource:read")
 
         self.role = RoleV2.objects.create(
             name="test_role",

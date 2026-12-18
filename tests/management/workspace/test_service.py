@@ -23,9 +23,6 @@ from unittest.mock import Mock, patch
 from django.conf import settings
 from django.test import TestCase
 from django.test.utils import override_settings
-from rest_framework import serializers
-
-from api.models import Tenant
 from management.group.inventory_api_dual_write_group_handler import InventoryApiDualWriteGroupHandler
 from management.inventory_replicator.inventory_replicator import (
     PartitionKey,
@@ -39,7 +36,7 @@ from management.role.v2_model import CustomRoleV2, RoleV2
 from management.role_binding.model import RoleBinding
 from management.role_binding.service import RoleBindingService
 from management.tenant_mapping.v2_activation import ensure_v2_write_activated
-from management.workspace.service import WorkspaceAlreadyExistsError, WorkspaceService, InvalidWorkspaceTypeError
+from management.workspace.service import InvalidWorkspaceTypeError, WorkspaceAlreadyExistsError, WorkspaceService
 from migration_tool.in_memory_tuples import (
     InMemoryRelationReplicator,
     InMemoryTuples,
@@ -51,7 +48,12 @@ from migration_tool.in_memory_tuples import (
 from rest_framework import serializers
 from tests.management.role.test_dual_write import RbacFixture
 from tests.util import assert_v2_tuples_consistent
-from tests.v2_util import WorkspaceCacheReplicator, bootstrap_tenant_for_v2_test, seed_v2_role_from_v1
+from tests.v2_util import (
+    WorkspaceCacheReplicator,
+    bootstrap_tenant_for_v2_test,
+    get_or_create_test_permission,
+    seed_v2_role_from_v1,
+)
 
 from api.models import Tenant
 
@@ -415,13 +417,7 @@ class WorkspaceServiceDestroyTests(WorkspaceServiceTestBase):
         policy.roles.add(role)
 
         # Create permission
-        perm = Permission.objects.create(
-            permission="inventory:groups:read",
-            application="inventory",
-            resource_type="groups",
-            verb="read",
-            tenant=self.tenant,
-        )
+        perm = get_or_create_test_permission("inventory:groups:read")
 
         # Create access with resource definition targeting both workspaces
         access = Access.objects.create(role=role, permission=perm, tenant=self.tenant)
