@@ -23,7 +23,7 @@ from typing import Iterable, Optional
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.db import IntegrityError
+from django.db import IntegrityError, transaction
 from django.db.models import QuerySet
 from management.atomic_transactions import atomic
 from management.exceptions import NotFoundError, RequiredFieldError
@@ -290,6 +290,7 @@ class RoleV2Service:
             logger.exception("Database error updating role '%s'", name)
             raise RoleDatabaseError()
 
+    @transaction.atomic
     def list(self, params: dict) -> QuerySet:
         """Get a list of roles for the tenant, including seeded roles from the public tenant.
 
