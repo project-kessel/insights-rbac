@@ -22,9 +22,8 @@ from typing import Optional, TYPE_CHECKING, Union
 from uuid import uuid4
 
 from django.conf import settings
-from django.contrib.postgres.fields import ArrayField
 from django.db import models
-from django.db.models import BooleanField, IntegerField, OneToOneField, signals
+from django.db.models import IntegerField, OneToOneField, signals
 from django.utils import timezone
 from internal.integration import sync_handlers
 from management.cache import AccessCache, skip_purging_cache_for_public_tenant
@@ -332,19 +331,15 @@ class BindingMapping(models.Model):
 
 class RoleScopeState(models.Model):
     """
-    Data concerning a system role's scopes.
+    Data concerning a role's scopes.
 
-    version and computed_scopes are to be updated during seeding to reflect the scopes computed at that time.
-    migrated should be set to False on any change and only updated to True when any bindings to previous scopes have
-    been successfully migrated to the new scopes.
-
-    This should only be updated in a SERIALIZABLE transaction for synchronization reasons.
+    scope_version_lower_bound being set means that all permission scope data used in performing this role's assignments
+    used data at least as recent as the provided version.
     """
 
     role = OneToOneField(Role, on_delete=models.CASCADE, related_name="scope_state", null=False)
-    version = IntegerField(default=0)
-    computed_scopes = ArrayField(models.IntegerField(), null=False)
-    migrated = BooleanField(default=False)
+    scope_version_lower_bound = IntegerField(null=True, default=None)
+    migrated_role_version = IntegerField(null=True, default=None)
 
 
 def role_related_obj_change_cache_handler(sender=None, instance=None, using=None, **kwargs):
