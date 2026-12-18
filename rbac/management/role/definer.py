@@ -30,7 +30,6 @@ from django.db.models import CharField, F, QuerySet
 from django.db.models.fields.json import KeyTextTransform
 from django.db.models.functions import Cast
 from django.utils import timezone
-from internal.migrations.migrate_role_scope import migrate_role_scope_if_changed
 from management.atomic_transactions import atomic, atomic_with_retry
 from management.group.definer import seed_group
 from management.group.platform import DefaultGroupNotAvailableError, GlobalPolicyIdService
@@ -371,10 +370,6 @@ def seed_roles(force_create_relationships=False, force_update_relationships=Fals
         # Actually remove roles no longer in config.
         # We must use all() to ensure we actually load the roles within the transaction.
         _do_delete_system_roles(roles_to_delete.all())
-
-    if settings.AUTOMATIC_SCOPE_MIGRATION_ENABLED:
-        for role in current_roles:
-            migrate_role_scope_if_changed(role)
 
 
 def update_permission_scope_state(
