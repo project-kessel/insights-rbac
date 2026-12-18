@@ -23,27 +23,28 @@ from django.core.exceptions import PermissionDenied
 from django.test import TestCase, override_settings
 from django.urls import reverse
 from management.group.model import Group
+from management.models import Access, Permission
 from management.policy.model import Policy
 from management.principal.model import Principal
-from management.role.model import Role
-from management.models import Permission, Access
 from management.querysets import (
     PRINCIPAL_SCOPE,
     SCOPE_KEY,
+    _check_user_username_is_org_admin,
+    _filter_admin_default,
+    _filter_default_groups,
+    _is_username_org_admin_for_request,
+    get_access_queryset,
     get_group_queryset,
     get_policy_queryset,
     get_role_queryset,
-    get_access_queryset,
-    _filter_admin_default,
-    _filter_default_groups,
-    _check_user_username_is_org_admin,
-    _is_username_org_admin_for_request,
 )
+from management.role.model import Role
 from management.utils import APPLICATION_KEY
 from rest_framework import serializers
+from tests.identity_request import IdentityRequest
+from tests.v2_util import get_or_create_test_permission
 
 from api.models import Tenant, User
-from tests.identity_request import IdentityRequest
 
 
 class QuerySetTest(TestCase):
@@ -364,7 +365,7 @@ class QuerySetTest(TestCase):
         """Test get_group_queryset not as an org admin, but as an RBAC admin searching for admin default groups."""
         principal = Principal.objects.create(username="test_user", tenant=self.tenant)
         group = Group.objects.create(name="group_admin_default", tenant=self.tenant, admin_default=True)
-        permission = Permission.objects.create(permission="rbac:*:*", tenant=self.tenant)
+        permission = get_or_create_test_permission("rbac:*:*")
         rbac_admin_role = Role.objects.create(name="RBAC admin role", tenant=self.tenant)
         access = Access.objects.create(permission=permission, role=rbac_admin_role, tenant=self.tenant)
         user = Mock(spec=User, admin=False, account="00001", username="test_user", access=access)
@@ -815,7 +816,7 @@ class QuerySetTest(TestCase):
 
         self._setup_group_for_org_admin_tests()
 
-        permission = Permission.objects.create(permission="rbac:*:*", tenant=self.tenant)
+        permission = get_or_create_test_permission("rbac:*:*")
         rbac_admin_role = Role.objects.create(name="RBAC admin role", tenant=self.tenant)
         access = Access.objects.create(permission=permission, role=rbac_admin_role, tenant=self.tenant)
         user = Mock(
@@ -839,7 +840,7 @@ class QuerySetTest(TestCase):
         group = Group.objects.create(name="group_admin_default", tenant=self.tenant, admin_default=True)
         policy.roles.add(role)
         group.policies.add(policy)
-        permission = Permission.objects.create(permission="app:*:*", tenant=self.tenant)
+        permission = get_or_create_test_permission("app:*:*")
         access = Access.objects.create(permission=permission, role=role, tenant=self.tenant)
 
     def _setup_roles_for_role_username_queryset_tests(self):

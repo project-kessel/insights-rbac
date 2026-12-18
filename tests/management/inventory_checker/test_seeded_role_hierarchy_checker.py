@@ -28,6 +28,7 @@ from management.inventory_checker.inventory_api_check import (
 from management.models import Access, Permission, Role
 from management.role.v2_model import SeededRoleV2
 from tests.identity_request import IdentityRequest
+from tests.v2_util import get_or_create_test_permission
 
 from api.models import Tenant
 
@@ -54,7 +55,7 @@ class GenerateSeededRoleHierarchyTuplesTest(IdentityRequest):
             platform_default=platform_default,
             tenant=self.public_tenant,
         )
-        perm = Permission.objects.create(permission=permission_str, tenant=self.public_tenant)
+        perm = get_or_create_test_permission(permission_str)
         Access.objects.create(permission=perm, role=role, tenant=self.public_tenant)
         seeded = SeededRoleV2.objects.create(
             name=name,
@@ -167,10 +168,7 @@ class SeededRoleHierarchyCheckerTest(IdentityRequest):
             platform_default=platform_default,
             tenant=self.public_tenant,
         )
-        perm = Permission.objects.create(
-            permission=f"app:{name.lower().replace(' ', '_')}:read",
-            tenant=self.public_tenant,
-        )
+        perm = get_or_create_test_permission(f"app:{name.lower().replace(' ', '_')}:read")
         Access.objects.create(permission=perm, role=role, tenant=self.public_tenant)
         seeded = SeededRoleV2.objects.create(name=name, tenant=self.public_tenant, v1_source=role)
         seeded.permissions.add(perm)

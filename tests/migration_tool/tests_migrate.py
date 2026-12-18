@@ -17,20 +17,14 @@
 """Test the utils module."""
 
 from datetime import timedelta
-
 from platform import system
 from unittest.mock import Mock, call, patch
-
 from uuid import uuid4
 
 from django.test import TestCase, override_settings
-
 from django.utils import timezone
-
-from api.models import CrossAccountRequest, Tenant
-
+from management.group.definer import clone_default_group_in_public_schema, seed_group
 from management.models import *
-
 from management.tenant_service.tenant_service import BootstrappedTenant
 from management.tenant_service.v2 import V2TenantBootstrapService
 from migration_tool.in_memory_tuples import (
@@ -45,12 +39,11 @@ from migration_tool.in_memory_tuples import (
     subject,
     subject_type,
 )
-
 from migration_tool.migrate import migrate_data, migrate_groups_for_tenant
-
-from management.group.definer import seed_group, clone_default_group_in_public_schema
 from tests.management.role.test_dual_write import RbacFixture
-from tests.v2_util import seed_v2_role_from_v1, bootstrap_tenant_for_v2_test
+from tests.v2_util import bootstrap_tenant_for_v2_test, get_or_create_test_permission, seed_v2_role_from_v1
+
+from api.models import CrossAccountRequest, Tenant
 
 
 @override_settings(ATOMIC_RETRY_DISABLED=True)
@@ -78,8 +71,8 @@ class MigrateTests(TestCase):
         default_group, _ = seed_group()
         # permissions
         # This would be skipped
-        permission1 = Permission.objects.create(permission="app1:hosts:read", tenant=public_tenant)
-        permission2 = Permission.objects.create(permission="inventory:hosts:write", tenant=public_tenant)
+        permission1 = get_or_create_test_permission("app1:hosts:read")
+        permission2 = get_or_create_test_permission("inventory:hosts:write")
         Access.objects.bulk_create(
             [
                 Access(permission=permission1, role=self.system_role_2, tenant=public_tenant),
@@ -628,7 +621,7 @@ class MigrateTestTupleStore(TestCase):
     def test_empty_resource_id_filtered_out(self):
         """Test that resource definitions with empty string values are filtered out and no tuples are created."""
         # Create a permission for inventory
-        permission = Permission.objects.create(permission="inventory:hosts:read", tenant=self.o1.tenant)
+        permission = get_or_create_test_permission("inventory:hosts:read")
 
         # Create a custom role with a resource definition that has an empty string value
         role_with_empty_resource = Role.objects.create(name="role_with_empty", tenant=self.o1.tenant)
@@ -670,7 +663,7 @@ class MigrateTestTupleStore(TestCase):
     def test_empty_resource_id_in_list_filtered_out(self):
         """Test that empty strings in a list of resource IDs are filtered out."""
         # Create a permission for inventory
-        permission = Permission.objects.create(permission="inventory:hosts:write", tenant=self.o1.tenant)
+        permission = get_or_create_test_permission("inventory:hosts:write")
 
         # Create workspaces to use as valid resource IDs
         workspace1 = Workspace.objects.create(

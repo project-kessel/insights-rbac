@@ -24,7 +24,7 @@ from management.group.definer import seed_group
 from management.group.model import Group
 from management.group.platform import DefaultGroupNotAvailableError, GlobalPolicyIdService
 from management.permission.scope_service import CONCRETE_SCOPES
-from management.role.definer import seed_roles
+from management.role.definer import seed_permissions, seed_roles
 from management.role_binding.model import RoleBinding
 from management.role_binding.service import RoleBindingService
 from management.tenant_mapping.model import DefaultAccessType, TenantMapping
@@ -233,6 +233,7 @@ class V2OptInDefaultBindingsTests(IdentityRequest):
         Tenant._public_tenant = None
 
         # Platform roles and public default groups are required for default binding creation.
+        seed_permissions()
         seed_roles()
         seed_group()
 

@@ -20,13 +20,14 @@ from importlib import reload
 
 from django.test import override_settings
 from django.urls import clear_url_caches, reverse
+from management.models import Access, Permission, Role
 from rest_framework import status
 from rest_framework.test import APIClient
+from tests.identity_request import IdentityRequest
+from tests.v2_util import get_or_create_test_permission
 
 from api.models import Tenant
-from management.models import Access, Permission, Role
 from rbac import urls
-from tests.identity_request import IdentityRequest
 
 
 @override_settings(V2_APIS_ENABLED=True)
@@ -44,12 +45,14 @@ class PermissionV2ViewsetTests(IdentityRequest):
 
         self.client = APIClient()
 
-        self.permissionA = Permission.objects.create(permission="rbac:roles:read", tenant=self.tenant)
-        self.permissionB = Permission.objects.create(permission="rbac:*:*", tenant=self.tenant)
-        self.permissionC = Permission.objects.create(permission="acme:*:*", tenant=self.tenant)
-        self.permissionD = Permission.objects.create(
-            permission="foo:bar:baz", description="Description test.", tenant=self.tenant
-        )
+        self.permissionA = get_or_create_test_permission("rbac:roles:read")
+        self.permissionB = get_or_create_test_permission("rbac:*:*")
+        self.permissionC = get_or_create_test_permission("acme:*:*")
+
+        self.permissionD = get_or_create_test_permission("foo:bar:baz")
+        self.permissionD.description = "Description test."
+        self.permissionD.save()
+
         self.permissionD.permissions.add(self.permissionA)
 
         self.roleA = Role.objects.create(name="roleA", tenant=self.tenant)
@@ -167,8 +170,8 @@ class PermissionV2ViewsetTests(IdentityRequest):
         Adding more permissions with dependencies should not increase query count
         proportionally — the prefetch_related handles them in a single batch.
         """
-        from django.test.utils import CaptureQueriesContext
         from django.db import connection
+        from django.test.utils import CaptureQueriesContext
 
         # Warmup: prime Django's internal caches (content types, auth, etc.)
         # so they don't inflate the baseline query count.
@@ -181,9 +184,9 @@ class PermissionV2ViewsetTests(IdentityRequest):
         baseline_count = len(baseline_ctx)
 
         # Add more permissions with dependencies.
-        dep1 = Permission.objects.create(permission="cost:report:read", tenant=self.tenant)
-        dep2 = Permission.objects.create(permission="cost:report:write", tenant=self.tenant)
-        parent = Permission.objects.create(permission="cost:report:admin", tenant=self.tenant)
+        dep1 = get_or_create_test_permission("cost:report:read")
+        dep2 = get_or_create_test_permission("cost:report:write")
+        parent = get_or_create_test_permission("cost:report:admin")
         parent.permissions.add(dep1, dep2)
 
         with CaptureQueriesContext(connection) as expanded_ctx:
@@ -205,7 +208,7 @@ class PermissionV2ViewsetTests(IdentityRequest):
             org_id="99999",
             ready=True,
         )
-        Permission.objects.create(permission="other:secret:read", tenant=other_tenant)
+        other_perm = get_or_create_test_permission("other:secret:read", tenant=other_tenant)
 
         response = self.client.get(self.list_url, **self.headers)
 
@@ -214,4 +217,5 @@ class PermissionV2ViewsetTests(IdentityRequest):
         self.assertIn("other:secret:read", permissions)
         self.assertEqual(len(response.data["data"]), 5)
 
+        other_perm.delete()
         other_tenant.delete()

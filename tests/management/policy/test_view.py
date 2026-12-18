@@ -19,13 +19,13 @@
 from uuid import uuid4
 
 from django.urls import reverse
+from management.models import Group, Permission, Policy, Principal, Role, Workspace
 from rest_framework import status
 from rest_framework.test import APIClient
+from tests.identity_request import IdentityRequest
+from tests.v2_util import get_or_create_test_permission
 
 from api.models import User
-from management.models import Group, Principal, Policy, Role, Permission, Workspace
-
-from tests.identity_request import IdentityRequest
 
 
 class PolicyViewsetTests(IdentityRequest):
@@ -46,7 +46,7 @@ class PolicyViewsetTests(IdentityRequest):
         self.group.save()
         self.group.principals.add(self.principal)
         self.group.save()
-        Permission.objects.create(permission="app:*:*", tenant=self.tenant)
+        get_or_create_test_permission("app:*:*")
         Workspace.objects.create(name="root", description="Root workspace", tenant=self.tenant)
 
     def tearDown(self):
