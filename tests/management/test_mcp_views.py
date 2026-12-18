@@ -31,12 +31,12 @@ from django.urls import clear_url_caches, reverse
 from django.utils import timezone
 from management.inventory_replicator.noop_replicator import NoopReplicator
 from management.mcp_views import (
+    _MAX_PERMISSIONS_PER_ROLE,
+    _TOOL_CONFIG,
     ApiVersion,
     ToolConfig,
     ToolTimeoutError,
     V2ActivationCheckError,
-    _MAX_PERMISSIONS_PER_ROLE,
-    _TOOL_CONFIG,
     _check_kessel_access,
     _check_v1_access,
     _execute_with_timeout,
@@ -62,7 +62,7 @@ from management.workspace.model import Workspace
 from rest_framework import status
 from rest_framework.test import APIClient
 from tests.identity_request import IdentityRequest
-from tests.v2_util import bootstrap_tenant_for_v2_test
+from tests.v2_util import bootstrap_tenant_for_v2_test, get_or_create_test_permission
 
 from api.models import CrossAccountRequest, Tenant
 from rbac import urls
@@ -1045,13 +1045,7 @@ class MCPViewTests(MCPToolTestMixin, IdentityRequest):
 
     def test_list_permissions_success(self):
         """Positive: list_permissions returns permission data."""
-        Permission.objects.create(
-            application="rbac",
-            resource_type="roles",
-            verb="read",
-            permission="rbac:roles:read",
-            tenant=self.tenant,
-        )
+        get_or_create_test_permission("rbac:roles:read")
         response = self._call_tool("list_permissions")
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
@@ -1063,20 +1057,8 @@ class MCPViewTests(MCPToolTestMixin, IdentityRequest):
 
     def test_list_permissions_filters_by_application(self):
         """Positive: list_permissions filters results by application argument."""
-        Permission.objects.create(
-            application="rbac",
-            resource_type="roles",
-            verb="read",
-            permission="rbac:roles:read",
-            tenant=self.tenant,
-        )
-        Permission.objects.create(
-            application="cost-management",
-            resource_type="reports",
-            verb="read",
-            permission="cost-management:reports:read",
-            tenant=self.tenant,
-        )
+        get_or_create_test_permission("rbac:roles:read")
+        get_or_create_test_permission("cost-management:reports:read")
         response = self._call_tool("list_permissions", {"application": "rbac"})
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
@@ -1206,13 +1188,7 @@ class MCPViewTests(MCPToolTestMixin, IdentityRequest):
 
         # Set up authorization chain: principal -> group -> policy -> role -> access -> permission
         role = Role.objects.create(name="User Access administrator", tenant=self.tenant)
-        perm = Permission.objects.create(
-            application="rbac",
-            resource_type="group",
-            verb="write",
-            permission="rbac:group:write",
-            tenant=self.tenant,
-        )
+        perm = get_or_create_test_permission("rbac:group:write")
         Access.objects.create(permission=perm, role=role, tenant=self.tenant)
         group = Group.objects.create(name="Access Governance", tenant=self.tenant)
         group.principals.add(self.principal)
@@ -1594,13 +1570,7 @@ class MCPViewTests(MCPToolTestMixin, IdentityRequest):
 
         # Set up authorization chain
         role = Role.objects.create(name="User Access administrator", tenant=self.tenant)
-        perm = Permission.objects.create(
-            application="rbac",
-            resource_type="group",
-            verb="write",
-            permission="rbac:group:write",
-            tenant=self.tenant,
-        )
+        perm = get_or_create_test_permission("rbac:group:write")
         Access.objects.create(permission=perm, role=role, tenant=self.tenant)
         auth_group = Group.objects.create(name="Access Governance", tenant=self.tenant)
         auth_group.principals.add(self.principal)
@@ -1799,13 +1769,7 @@ class MCPViewTests(MCPToolTestMixin, IdentityRequest):
     def test_list_access_success(self):
         """Positive: list_access returns access data for the authenticated principal."""
         role = Role.objects.create(name="access_role", tenant=self.tenant)
-        perm = Permission.objects.create(
-            application="rbac",
-            resource_type="roles",
-            verb="read",
-            permission="rbac:roles:read",
-            tenant=self.tenant,
-        )
+        perm = get_or_create_test_permission("rbac:roles:read")
         Access.objects.create(permission=perm, role=role, tenant=self.tenant)
         group = Group.objects.create(name="access_group", tenant=self.tenant)
         group.principals.add(self.principal)
@@ -1842,20 +1806,8 @@ class MCPViewTests(MCPToolTestMixin, IdentityRequest):
 
     def test_list_permission_options_success(self):
         """Positive: list_permission_options returns distinct field values."""
-        Permission.objects.create(
-            application="rbac",
-            resource_type="roles",
-            verb="read",
-            permission="rbac:roles:read",
-            tenant=self.tenant,
-        )
-        Permission.objects.create(
-            application="cost-management",
-            resource_type="reports",
-            verb="read",
-            permission="cost-management:reports:read",
-            tenant=self.tenant,
-        )
+        get_or_create_test_permission("rbac:roles:read")
+        get_or_create_test_permission("cost-management:reports:read")
         response = self._call_tool("list_permission_options", {"field": "application"})
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
@@ -1960,13 +1912,7 @@ class MCPViewTests(MCPToolTestMixin, IdentityRequest):
     def test_list_role_access_success(self):
         """Positive: list_role_access returns access for a role."""
         role = Role.objects.create(name="access_detail_role", tenant=self.tenant)
-        perm = Permission.objects.create(
-            application="rbac",
-            resource_type="principals",
-            verb="read",
-            permission="rbac:principals:read",
-            tenant=self.tenant,
-        )
+        perm = get_or_create_test_permission("rbac:principals:read")
         Access.objects.create(permission=perm, role=role, tenant=self.tenant)
 
         response = self._call_tool("list_role_access", {"role_uuid": str(role.uuid)})
@@ -2139,13 +2085,7 @@ class MCPCheckUserPermissionTests(MCPToolTestMixin, IdentityRequest):
         self.principal = Principal.objects.create(username=self.test_username, tenant=self.tenant)
 
         role = Role.objects.create(name="test_role", tenant=self.tenant)
-        perm = Permission.objects.create(
-            application="rbac",
-            resource_type="roles",
-            verb="read",
-            permission="rbac:roles:read",
-            tenant=self.tenant,
-        )
+        perm = get_or_create_test_permission("rbac:roles:read")
         Access.objects.create(permission=perm, role=role, tenant=self.tenant)
         group = Group.objects.create(name="test_group", tenant=self.tenant)
         group.principals.add(self.principal)
@@ -2354,13 +2294,7 @@ class MCPViewNonAdminTests(IdentityRequest):
         self.group = Group.objects.create(name="principal_readers", tenant=self.non_admin_tenant)
         self.group.principals.add(self.non_admin_principal)
         self.role = Role.objects.create(name="principal_reader_role", tenant=self.non_admin_tenant)
-        self.permission = Permission.objects.create(
-            application="rbac",
-            resource_type="principals",
-            verb="read",
-            permission="rbac:principal:read",
-            tenant=self.non_admin_tenant,
-        )
+        self.permission = get_or_create_test_permission("rbac:principal:read")
         self.access = Access.objects.create(permission=self.permission, role=self.role, tenant=self.non_admin_tenant)
         self.policy = Policy.objects.create(
             name="principal_reader_policy", group=self.group, tenant=self.non_admin_tenant
@@ -2464,13 +2398,7 @@ class MCPCheckUserPermissionV2Tests(MCPToolTestMixin, IdentityRequest):
         ensure_v2_write_activated(self.tenant)
 
         # Create V2 role with a permission
-        self.v2_perm = Permission.objects.create(
-            application="vulnerability",
-            resource_type="vulnerability",
-            verb="read",
-            permission="vulnerability:vulnerability:read",
-            tenant=self.tenant,
-        )
+        self.v2_perm = get_or_create_test_permission("vulnerability:vulnerability:read")
         self.v2_role = RoleV2.objects.create(name="Vuln Reader", tenant=self.tenant)
         self.v2_role.permissions.add(self.v2_perm)
 
@@ -2542,13 +2470,7 @@ class MCPCheckUserPermissionV2Tests(MCPToolTestMixin, IdentityRequest):
         group.principals.add(self.principal)
 
         # Create a separate role binding assigned to the group
-        write_perm = Permission.objects.create(
-            application="vulnerability",
-            resource_type="vulnerability",
-            verb="write",
-            permission="vulnerability:vulnerability:write",
-            tenant=self.tenant,
-        )
+        write_perm = get_or_create_test_permission("vulnerability:vulnerability:write")
         write_role = RoleV2.objects.create(name="Vuln Writer", tenant=self.tenant)
         write_role.permissions.add(write_perm)
         group_binding = RoleBinding.objects.create(
@@ -2572,13 +2494,7 @@ class MCPCheckUserPermissionV2Tests(MCPToolTestMixin, IdentityRequest):
 
     def test_v2_wildcard_match(self):
         """Positive: V2 wildcard permission matching works."""
-        wildcard_perm = Permission.objects.create(
-            application="vulnerability",
-            resource_type="vulnerability",
-            verb="*",
-            permission="vulnerability:vulnerability:*",
-            tenant=self.tenant,
-        )
+        wildcard_perm = get_or_create_test_permission("vulnerability:vulnerability:*")
         wildcard_role = RoleV2.objects.create(name="Vuln Wildcard", tenant=self.tenant)
         wildcard_role.permissions.add(wildcard_perm)
         wildcard_binding = RoleBinding.objects.create(
@@ -2658,13 +2574,7 @@ class MCPUnifiedSearchRolesV2Tests(MCPToolTestMixin, IdentityRequest):
 
     def test_search_roles_v2_filter_by_permission(self):
         """Positive: search_roles on V2 org filters by permission."""
-        perm = Permission.objects.create(
-            application="inventory",
-            resource_type="hosts",
-            verb="read",
-            permission="inventory:hosts:read",
-            tenant=self.tenant,
-        )
+        perm = get_or_create_test_permission("inventory:hosts:read")
         matching_role = RoleV2.objects.create(name="Host Reader", tenant=self.tenant, type=RoleV2.Types.CUSTOM)
         matching_role.permissions.add(perm)
 
@@ -2910,13 +2820,7 @@ class MCPUnifiedGetRoleTests(MCPToolTestMixin, IdentityRequest):
 
     def test_get_role_v1_returns_role_with_permissions(self):
         """Positive: get_role on V1 org returns role details with permissions and org_version=v1."""
-        perm = Permission.objects.create(
-            application="cost-management",
-            resource_type="cost_model",
-            verb="read",
-            permission="cost-management:cost_model:read",
-            tenant=self.tenant,
-        )
+        perm = get_or_create_test_permission("cost-management:cost_model:read")
         role = Role.objects.create(name="Cost Reader V1", tenant=self.tenant)
         access = Access.objects.create(role=role, permission=perm, tenant=self.tenant)
         Policy.objects.create(name="auto_policy", group=None, tenant=self.tenant).roles.add(role)
@@ -2937,13 +2841,7 @@ class MCPUnifiedGetRoleTests(MCPToolTestMixin, IdentityRequest):
         bootstrap_tenant_for_v2_test(self.tenant)
         ensure_v2_write_activated(self.tenant)
 
-        perm = Permission.objects.create(
-            application="vulnerability",
-            resource_type="vulnerability",
-            verb="read",
-            permission="vulnerability:vulnerability:read",
-            tenant=self.tenant,
-        )
+        perm = get_or_create_test_permission("vulnerability:vulnerability:read")
         role = RoleV2.objects.create(name="Vuln Reader V2", tenant=self.tenant)
         role.permissions.add(perm)
 
@@ -3163,13 +3061,7 @@ class MCPGetUserStateTests(MCPToolTestMixin, IdentityRequest):
         self.role = Role.objects.create(
             name="Project Contributor", display_name="Project Contributor", tenant=self.tenant
         )
-        self.permission = Permission.objects.create(
-            application="project",
-            resource_type="tasks",
-            verb="write",
-            permission="project:tasks:write",
-            tenant=self.tenant,
-        )
+        self.permission = get_or_create_test_permission("project:tasks:write")
         self.access = Access.objects.create(permission=self.permission, role=self.role, tenant=self.tenant)
 
         # Assign role to group via policy
@@ -3453,13 +3345,7 @@ class MCPLookupPersonTests(MCPToolTestMixin, IdentityRequest):
         self.group.principals.add(self.principal)
 
         self.role = Role.objects.create(name="Viewer", display_name="Viewer", tenant=self.tenant)
-        self.permission = Permission.objects.create(
-            application="inventory",
-            resource_type="hosts",
-            verb="read",
-            permission="inventory:hosts:read",
-            tenant=self.tenant,
-        )
+        self.permission = get_or_create_test_permission("inventory:hosts:read")
         self.access = Access.objects.create(permission=self.permission, role=self.role, tenant=self.tenant)
 
         self.policy = Policy.objects.create(name="contractor_policy", group=self.group, tenant=self.tenant)
@@ -3575,13 +3461,7 @@ class MCPGetUserStateV2Tests(MCPToolTestMixin, IdentityRequest):
         self.group.principals.add(self.principal)
 
         # Create V2 role with permission
-        self.v2_perm = Permission.objects.create(
-            application="inventory",
-            resource_type="hosts",
-            verb="read",
-            permission="inventory:hosts:read",
-            tenant=self.tenant,
-        )
+        self.v2_perm = get_or_create_test_permission("inventory:hosts:read")
         self.v2_role = RoleV2.objects.create(name="Host Reader", tenant=self.tenant)
         self.v2_role.permissions.add(self.v2_perm)
 
@@ -3641,13 +3521,7 @@ class MCPGetUserStateV2Tests(MCPToolTestMixin, IdentityRequest):
 
     def test_get_user_state_v2_includes_group_based_role_bindings(self):
         """Positive: get_user_state on V2 org includes permissions from group-based role bindings."""
-        group_perm = Permission.objects.create(
-            application="cost-management",
-            resource_type="cost_model",
-            verb="write",
-            permission="cost-management:cost_model:write",
-            tenant=self.tenant,
-        )
+        group_perm = get_or_create_test_permission("cost-management:cost_model:write")
         group_role = RoleV2.objects.create(name="Cost Manager", tenant=self.tenant)
         group_role.permissions.add(group_perm)
 
@@ -3824,13 +3698,7 @@ class MCPInvestigateTamAccessTests(MCPToolTestMixin, IdentityRequest):
             system=True,
             tenant=self.public_tenant,
         )
-        self.perm = Permission.objects.create(
-            application="subscriptions",
-            resource_type="products",
-            verb="read",
-            permission="subscriptions:products:read",
-            tenant=self.public_tenant,
-        )
+        self.perm = get_or_create_test_permission("subscriptions:products:read")
         self.access = Access.objects.create(permission=self.perm, role=self.system_role, tenant=self.public_tenant)
 
         # Create a cross-account request
@@ -4053,13 +3921,7 @@ class AuditRedhatAccessTests(MCPToolTestMixin, IdentityRequest):
             system=True,
             tenant=self.public_tenant,
         )
-        self.perm = Permission.objects.create(
-            application="test-app",
-            resource_type="resources",
-            verb="read",
-            permission="test-app:resources:read",
-            tenant=self.public_tenant,
-        )
+        self.perm = get_or_create_test_permission("test-app:resources:read")
         Access.objects.create(permission=self.perm, role=self.system_role, tenant=self.public_tenant)
 
         # Create another role
@@ -4070,13 +3932,7 @@ class AuditRedhatAccessTests(MCPToolTestMixin, IdentityRequest):
             system=True,
             tenant=self.public_tenant,
         )
-        self.other_perm = Permission.objects.create(
-            application="other-app",
-            resource_type="items",
-            verb="read",
-            permission="other-app:items:read",
-            tenant=self.public_tenant,
-        )
+        self.other_perm = get_or_create_test_permission("other-app:items:read")
         Access.objects.create(permission=self.other_perm, role=self.other_role, tenant=self.public_tenant)
 
         # Create a cross-account request (not expiring soon)
@@ -4361,27 +4217,9 @@ class MCPCheckRolePermissionsTests(MCPToolTestMixin, IdentityRequest):
         self.client = APIClient()
 
         # Create permissions for testing
-        self.patch_read_perm = Permission.objects.create(
-            application="patch",
-            resource_type="*",
-            verb="read",
-            permission="patch:*:read",
-            tenant=self.tenant,
-        )
-        self.remediation_read_perm = Permission.objects.create(
-            application="remediations",
-            resource_type="*",
-            verb="read",
-            permission="remediations:*:read",
-            tenant=self.tenant,
-        )
-        self.patch_write_perm = Permission.objects.create(
-            application="patch",
-            resource_type="systems",
-            verb="write",
-            permission="patch:systems:write",
-            tenant=self.tenant,
-        )
+        self.patch_read_perm = get_or_create_test_permission("patch:*:read")
+        self.remediation_read_perm = get_or_create_test_permission("remediations:*:read")
+        self.patch_write_perm = get_or_create_test_permission("patch:systems:write")
 
     def tearDown(self):
         """Tear down check_role_permissions tests."""
@@ -4530,13 +4368,7 @@ class MCPCheckRolePermissionsTests(MCPToolTestMixin, IdentityRequest):
             public_tenant = Tenant.objects.create(tenant_name="public", org_id="")
 
         system_role = Role.objects.create(name="System Reader", system=True, tenant=public_tenant)
-        system_perm = Permission.objects.create(
-            application="system",
-            resource_type="*",
-            verb="read",
-            permission="system:*:read",
-            tenant=public_tenant,
-        )
+        system_perm = get_or_create_test_permission("system:*:read")
         Access.objects.create(role=system_role, permission=system_perm, tenant=public_tenant)
 
         response = self._call_tool("check_role_permissions", {"role_name": "System Reader"})
@@ -4586,27 +4418,9 @@ class MCPCheckRolePermissionsV2Tests(MCPToolTestMixin, IdentityRequest):
         ensure_v2_write_activated(self.tenant)
 
         # Create permissions for testing
-        self.patch_read_perm = Permission.objects.create(
-            application="patch",
-            resource_type="*",
-            verb="read",
-            permission="patch:*:read",
-            tenant=self.tenant,
-        )
-        self.remediation_read_perm = Permission.objects.create(
-            application="remediations",
-            resource_type="*",
-            verb="read",
-            permission="remediations:*:read",
-            tenant=self.tenant,
-        )
-        self.patch_write_perm = Permission.objects.create(
-            application="patch",
-            resource_type="systems",
-            verb="write",
-            permission="patch:systems:write",
-            tenant=self.tenant,
-        )
+        self.patch_read_perm = get_or_create_test_permission("patch:*:read")
+        self.remediation_read_perm = get_or_create_test_permission("remediations:*:read")
+        self.patch_write_perm = get_or_create_test_permission("patch:systems:write")
 
     def tearDown(self):
         """Tear down V2 check_role_permissions tests."""
@@ -4657,13 +4471,7 @@ class MCPCheckRolePermissionsV2Tests(MCPToolTestMixin, IdentityRequest):
             public_tenant = Tenant.objects.create(tenant_name="public", org_id="")
 
         seeded_role = RoleV2.objects.create(name="Seeded Reader", tenant=public_tenant, type=RoleV2.Types.SEEDED)
-        seeded_perm = Permission.objects.create(
-            application="inventory",
-            resource_type="hosts",
-            verb="read",
-            permission="inventory:hosts:read",
-            tenant=public_tenant,
-        )
+        seeded_perm = get_or_create_test_permission("inventory:hosts:read")
         seeded_role.permissions.add(seeded_perm)
 
         response = self._call_tool("check_role_permissions", {"role_name": "Seeded Reader"})
@@ -4794,13 +4602,7 @@ class MCPCheckRolePermissionsEdgeCasesTests(MCPToolTestMixin, IdentityRequest):
 
     def test_check_role_permissions_full_wildcard_warning(self):
         """Positive: check_role_permissions warns about full wildcard (*:*) permissions."""
-        full_wildcard_perm = Permission.objects.create(
-            application="dangerous",
-            resource_type="*",
-            verb="*",
-            permission="dangerous:*:*",
-            tenant=self.tenant,
-        )
+        full_wildcard_perm = get_or_create_test_permission("dangerous:*:*")
         role = Role.objects.create(name="Full Access Role", tenant=self.tenant)
         Access.objects.create(role=role, permission=full_wildcard_perm, tenant=self.tenant)
 
@@ -4818,13 +4620,7 @@ class MCPCheckRolePermissionsEdgeCasesTests(MCPToolTestMixin, IdentityRequest):
         apps = ["app1", "app2", "app3", "app4"]
         perms = []
         for app in apps:
-            perm = Permission.objects.create(
-                application=app,
-                resource_type="resource",
-                verb="read",
-                permission=f"{app}:resource:read",
-                tenant=self.tenant,
-            )
+            perm = get_or_create_test_permission(f"{app}:resource:read")
             perms.append(perm)
 
         role = Role.objects.create(name="Multi App Role", tenant=self.tenant)
@@ -4839,13 +4635,7 @@ class MCPCheckRolePermissionsEdgeCasesTests(MCPToolTestMixin, IdentityRequest):
 
     def test_check_role_permissions_verbs_not_included(self):
         """Positive: check_role_permissions lists verbs not included in recommendations."""
-        read_only_perm = Permission.objects.create(
-            application="test",
-            resource_type="resource",
-            verb="read",
-            permission="test:resource:read",
-            tenant=self.tenant,
-        )
+        read_only_perm = get_or_create_test_permission("test:resource:read")
         role = Role.objects.create(name="Read Only Role", tenant=self.tenant)
         Access.objects.create(role=role, permission=read_only_perm, tenant=self.tenant)
 
@@ -4860,13 +4650,7 @@ class MCPCheckRolePermissionsEdgeCasesTests(MCPToolTestMixin, IdentityRequest):
 
     def test_check_role_permissions_wildcard_verb_clears_verbs_not_included(self):
         """Positive: Wildcard verb (*) results in empty verbs_not_included list."""
-        wildcard_verb_perm = Permission.objects.create(
-            application="test",
-            resource_type="resource",
-            verb="*",
-            permission="test:resource:*",
-            tenant=self.tenant,
-        )
+        wildcard_verb_perm = get_or_create_test_permission("test:resource:*")
         role = Role.objects.create(name="Wildcard Verb Role", tenant=self.tenant)
         Access.objects.create(role=role, permission=wildcard_verb_perm, tenant=self.tenant)
 
@@ -4879,27 +4663,9 @@ class MCPCheckRolePermissionsEdgeCasesTests(MCPToolTestMixin, IdentityRequest):
 
     def test_check_role_permissions_multiple_verbs(self):
         """Positive: check_role_permissions correctly tracks multiple verbs."""
-        read_perm = Permission.objects.create(
-            application="test",
-            resource_type="resource",
-            verb="read",
-            permission="test:resource:read",
-            tenant=self.tenant,
-        )
-        write_perm = Permission.objects.create(
-            application="test",
-            resource_type="resource",
-            verb="write",
-            permission="test:resource:write",
-            tenant=self.tenant,
-        )
-        create_perm = Permission.objects.create(
-            application="test",
-            resource_type="resource",
-            verb="create",
-            permission="test:resource:create",
-            tenant=self.tenant,
-        )
+        read_perm = get_or_create_test_permission("test:resource:read")
+        write_perm = get_or_create_test_permission("test:resource:write")
+        create_perm = get_or_create_test_permission("test:resource:create")
         role = Role.objects.create(name="Multi Verb Role", tenant=self.tenant)
         Access.objects.create(role=role, permission=read_perm, tenant=self.tenant)
         Access.objects.create(role=role, permission=write_perm, tenant=self.tenant)
@@ -4998,18 +4764,9 @@ class AuditGroupForDissolutionTests(MCPToolTestMixin, IdentityRequest):
         )
 
         # Create permissions
-        self.inventory_perm = Permission.objects.create(
-            permission="inventory:hosts:write",
-            tenant=self.tenant,
-        )
-        self.patch_perm = Permission.objects.create(
-            permission="patch:template:write",
-            tenant=self.tenant,
-        )
-        self.remediation_perm = Permission.objects.create(
-            permission="remediations:remediation:write",
-            tenant=self.tenant,
-        )
+        self.inventory_perm = get_or_create_test_permission("inventory:hosts:write")
+        self.patch_perm = get_or_create_test_permission("patch:template:write")
+        self.remediation_perm = get_or_create_test_permission("remediations:remediation:write")
 
         # Assign permissions to roles
         Access.objects.create(permission=self.inventory_perm, role=self.inventory_role, tenant=self.tenant)
@@ -5233,20 +4990,8 @@ class MCPInvestigateUserAccessTests(MCPToolTestMixin, IdentityRequest):
         )
 
         # Create permissions
-        self.read_perm = Permission.objects.create(
-            application="compliance",
-            resource_type="policies",
-            verb="read",
-            permission="compliance:policies:read",
-            tenant=self.tenant,
-        )
-        self.write_perm = Permission.objects.create(
-            application="compliance",
-            resource_type="policies",
-            verb="write",
-            permission="compliance:policies:write",
-            tenant=self.tenant,
-        )
+        self.read_perm = get_or_create_test_permission("compliance:policies:read")
+        self.write_perm = get_or_create_test_permission("compliance:policies:write")
 
         # Auditor role only has read permission
         Access.objects.create(permission=self.read_perm, role=self.auditor_role, tenant=self.tenant)
@@ -5659,13 +5404,7 @@ class MCPInvestigateUserAccessTests(MCPToolTestMixin, IdentityRequest):
     def test_investigate_user_access_multiple_permissions_per_role(self):
         """Positive: investigate_user_access handles roles with multiple permissions."""
         # Add another permission to the admin role
-        delete_perm = Permission.objects.create(
-            application="compliance",
-            resource_type="policies",
-            verb="delete",
-            permission="compliance:policies:delete",
-            tenant=self.tenant,
-        )
+        delete_perm = get_or_create_test_permission("compliance:policies:delete")
         Access.objects.create(permission=delete_perm, role=self.admin_role, tenant=self.tenant)
 
         response = self._call_tool(
@@ -5727,13 +5466,7 @@ class MCPInvestigateUserAccessV2Tests(MCPToolTestMixin, IdentityRequest):
         self.admins_group.principals.add(self.principal)
 
         # Create V2 roles with permissions
-        self.read_perm = Permission.objects.create(
-            application="compliance",
-            resource_type="policies",
-            verb="read",
-            permission="compliance:policies:read",
-            tenant=self.tenant,
-        )
+        self.read_perm = get_or_create_test_permission("compliance:policies:read")
 
         self.auditor_role = RoleV2.objects.create(
             name="V2 Compliance Auditor",
@@ -5949,20 +5682,8 @@ class MCPV1AccessRejectionTests(MCPToolTestMixin, IdentityRequest):
         self.group = Group.objects.create(name="Opted In Group", tenant=self.tenant)
         self.group.principals.add(self.principal)
         self.role = Role.objects.create(name="opted_in_role", tenant=self.tenant)
-        self.rejected_perm = Permission.objects.create(
-            application="rbac",
-            resource_type="roles",
-            verb="read",
-            permission="rbac:roles:read",
-            tenant=self.tenant,
-        )
-        self.excluded_perm = Permission.objects.create(
-            application="approval",
-            resource_type="requests",
-            verb="read",
-            permission="approval:requests:read",
-            tenant=self.tenant,
-        )
+        self.rejected_perm = get_or_create_test_permission("rbac:roles:read")
+        self.excluded_perm = get_or_create_test_permission("approval:requests:read")
         Access.objects.create(permission=self.rejected_perm, role=self.role, tenant=self.tenant)
         Access.objects.create(permission=self.excluded_perm, role=self.role, tenant=self.tenant)
         policy = Policy.objects.create(name="opted_in_policy", group=self.group, tenant=self.tenant)
@@ -6094,9 +5815,7 @@ class MCPV1AccessRejectionTests(MCPToolTestMixin, IdentityRequest):
         """Explicit groups cannot establish a denial when effective access was rejected."""
         default_group = Group.objects.create(name="Implicit Default", tenant=self.tenant, platform_default=True)
         default_role = Role.objects.create(name="implicit_role", tenant=self.tenant)
-        default_permission = Permission.objects.create(
-            application="rbac", resource_type="roles", verb="write", permission="rbac:roles:write", tenant=self.tenant
-        )
+        default_permission = get_or_create_test_permission("rbac:roles:write")
         Access.objects.create(permission=default_permission, role=default_role, tenant=self.tenant)
         default_policy = Policy.objects.create(name="implicit_policy", group=default_group, tenant=self.tenant)
         default_policy.roles.add(default_role)
@@ -6489,13 +6208,7 @@ class MCPWriteToolsV2Tests(MCPToolTestMixin, IdentityRequest):
         )
         V2TenantBootstrapService(NoopReplicator()).bootstrap_tenant(self.tenant)
         ensure_v2_write_activated(self.tenant)
-        Permission.objects.create(
-            application="rbac",
-            resource_type="group",
-            verb="read",
-            permission="rbac:group:read",
-            tenant=self.tenant,
-        )
+        get_or_create_test_permission("rbac:group:read")
         self.enterContext(
             patch(
                 "management.permissions.role_v2_access.get_kessel_principal_id",
@@ -6616,13 +6329,7 @@ class MCPWriteToolsV1Tests(MCPToolTestMixin, IdentityRequest):
         self.principal = Principal.objects.create(username="test_user", tenant=self.tenant)
         V2TenantBootstrapService(NoopReplicator()).bootstrap_tenant(self.tenant)
         self.group = Group.objects.create(name="Test Group", tenant=self.tenant)
-        self.permission = Permission.objects.create(
-            application="cost-management",
-            resource_type="cost_model",
-            verb="read",
-            permission="cost-management:cost_model:read",
-            tenant=self.tenant,
-        )
+        self.permission = get_or_create_test_permission("cost-management:cost_model:read")
 
     def tearDown(self):
         """Tear down V1 write tool tests."""
@@ -7026,13 +6733,7 @@ class MCPGuideUserAccessDelegationTests(MCPToolTestMixin, IdentityRequest):
             tenant=Tenant.objects.get(tenant_name="public"),
         )
 
-        self.rbac_permission = Permission.objects.create(
-            application="rbac",
-            resource_type="*",
-            verb="*",
-            permission="rbac:*:*",
-            tenant=Tenant.objects.get(tenant_name="public"),
-        )
+        self.rbac_permission = get_or_create_test_permission("rbac:*:*")
         self.rbac_access = Access.objects.create(
             permission=self.rbac_permission,
             role=self.user_access_admin_role,
@@ -7324,13 +7025,7 @@ class MCPGuideUserAccessDelegationV2Tests(MCPToolTestMixin, IdentityRequest):
             tenant=self.public_tenant,
         )
 
-        self.rbac_permission = Permission.objects.create(
-            application="rbac",
-            resource_type="*",
-            verb="*",
-            permission="rbac:*:*",
-            tenant=self.public_tenant,
-        )
+        self.rbac_permission = get_or_create_test_permission("rbac:*:*")
         self.rbac_access = Access.objects.create(
             permission=self.rbac_permission,
             role=self.user_access_admin_role,
@@ -7538,13 +7233,7 @@ class MCPUpdateRoleV1Tests(MCPToolTestMixin, IdentityRequest):
         self.client = APIClient()
         self.principal = Principal.objects.create(username="test_user", tenant=self.tenant)
         V2TenantBootstrapService(NoopReplicator()).bootstrap_tenant(self.tenant)
-        self.permission = Permission.objects.create(
-            application="cost-management",
-            resource_type="cost_model",
-            verb="read",
-            permission="cost-management:cost_model:read",
-            tenant=self.tenant,
-        )
+        self.permission = get_or_create_test_permission("cost-management:cost_model:read")
         self.role = Role.objects.create(name="Test Role", tenant=self.tenant, system=False)
         Access.objects.create(role=self.role, permission=self.permission, tenant=self.tenant)
 
@@ -7639,13 +7328,7 @@ class MCPUpdateToolsV2Tests(MCPToolTestMixin, IdentityRequest):
         )
         V2TenantBootstrapService(NoopReplicator()).bootstrap_tenant(self.tenant)
         ensure_v2_write_activated(self.tenant)
-        self.permission_obj = Permission.objects.create(
-            application="rbac",
-            resource_type="group",
-            verb="read",
-            permission="rbac:group:read",
-            tenant=self.tenant,
-        )
+        self.permission_obj = get_or_create_test_permission("rbac:group:read")
 
     def tearDown(self):
         """Tear down V2 update tool tests."""
@@ -7970,13 +7653,7 @@ class MCPDeleteRoleV1Tests(MCPToolTestMixin, IdentityRequest):
         self.principal = Principal.objects.create(username="test_user", tenant=self.tenant)
         V2TenantBootstrapService(NoopReplicator()).bootstrap_tenant(self.tenant)
         self.group = Group.objects.create(name="Test Group", tenant=self.tenant)
-        self.permission = Permission.objects.create(
-            application="cost-management",
-            resource_type="cost_model",
-            verb="read",
-            permission="cost-management:cost_model:read",
-            tenant=self.tenant,
-        )
+        self.permission = get_or_create_test_permission("cost-management:cost_model:read")
         self.role = Role.objects.create(name="Delete Me Role", tenant=self.tenant, system=False)
         Access.objects.create(role=self.role, permission=self.permission, tenant=self.tenant)
 

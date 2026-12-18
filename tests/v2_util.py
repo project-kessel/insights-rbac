@@ -61,6 +61,18 @@ def opt_in_tenant_for_v2_test(tenant: Tenant):
     set_v2_opt_in_state(tenant, True)
 
 
+def get_or_create_test_permission(permission: str, tenant: Optional[Tenant] = None) -> Permission:
+    """Get or create a test permission, defaulting to the public tenant."""
+    if tenant is None:
+        tenant = Tenant.objects.get(tenant_name="public")
+    permission_obj, created = Permission.objects.get_or_create(permission=permission, defaults={"tenant": tenant})
+    if not created and permission_obj.tenant != tenant:
+        permission_obj.tenant = tenant
+        permission_obj.save()
+
+    return permission_obj
+
+
 def make_read_tuples_mock(tuples: InMemoryTuples) -> Callable[[str, str, str, str, str], list[dict]]:
     """Get a function with the signature of (read/iterate)_tuples_from_kessel that reads from an InMemoryTuples."""
 

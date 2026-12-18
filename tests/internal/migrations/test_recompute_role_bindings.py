@@ -1,18 +1,17 @@
+from django.test import override_settings
 from internal.migrations.recompute_role_bindings import recompute_tenant_role_bindings
 from management.group.definer import seed_group
 from management.group.platform import GlobalPolicyIdService
-from management.permission.scope_service import CONCRETE_SCOPES
-from management.role.definer import seed_roles
+from management.permission.scope_service import CONCRETE_SCOPES, Scope
+from management.role.definer import seed_permissions, seed_roles
 from management.role.model import BindingMapping
 from management.role.platform import platform_v2_role_uuid_for
 from management.role.v2_model import CustomRoleV2
 from management.role_binding.model import RoleBinding
 from management.tenant_mapping.model import DefaultAccessType, TenantMapping
 from management.tenant_mapping.v2_activation import set_v2_opt_in_state
-from migration_tool.in_memory_tuples import InMemoryRelationReplicator, all_of, relation, subject, resource
+from migration_tool.in_memory_tuples import InMemoryRelationReplicator, all_of, relation, resource, subject
 from tests.management.role.test_dual_write import DualWriteTestCase
-from django.test import override_settings
-
 from tests.util import assert_v1_v2_tuples_fully_consistent
 from tests.v2_util import bootstrap_tenant_for_v2_test
 
@@ -86,6 +85,7 @@ class RecomputeRoleBindingsTest(DualWriteTestCase):
 
     def _do_test_preserve_default_access(self, *, custom_default_group: bool):
         # Seed the default roles and groups used at opt-in.
+        seed_permissions()
         seed_roles()
         seed_group()
 

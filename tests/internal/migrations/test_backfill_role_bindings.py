@@ -20,15 +20,15 @@ from management.group.definer import seed_group
 from management.group.model import Group
 from management.group.platform import DefaultGroupNotAvailableError, GlobalPolicyIdService
 from management.permission.scope_service import CONCRETE_SCOPES
-from management.role.definer import seed_roles
+from management.role.definer import seed_permissions, seed_roles
 from management.role_binding.model import RoleBinding
 from management.role_binding.service import RoleBindingService
 from management.tenant_mapping.model import DefaultAccessType, TenantMapping
 from management.tenant_mapping.v2_activation import set_v2_opt_in_state
-
-from api.models import Tenant
 from tests.identity_request import IdentityRequest
 from tests.management.role.test_dual_write import RbacFixture
+
+from api.models import Tenant
 
 CREATE_ALL_DEFAULT_BINDINGS = "management.role_binding.service.RoleBindingService._create_all_default_bindings"
 
@@ -41,6 +41,7 @@ class BackfillDefaultRoleBindingsTests(IdentityRequest):
         Tenant._public_tenant = None
 
         # Platform roles and public default groups are required for default binding creation.
+        seed_permissions()
         seed_roles()
         seed_group()
 

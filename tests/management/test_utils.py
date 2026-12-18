@@ -17,37 +17,37 @@
 """Test the utils module."""
 
 import uuid
-
-import requests
-from api.models import Tenant, User
-from management.models import Access, Group, Permission, Principal, Policy, Role
-from management.exceptions import InventoryAuthUnavailableError
-from management.principal.view import VALID_PRINCIPAL_TYPE_VALUE
-from management.utils import (
-    access_for_principal,
-    get_inventory_auth_metadata,
-    get_principal_for_auth,
-    get_principal_from_request,
-    groups_for_principal,
-    policies_for_principal,
-    roles_for_principal,
-    account_id_for_tenant,
-    get_principal,
-    validate_and_get_key,
-    validate_and_get_key_multi,
-    is_valid_uuid,
-    value_to_list,
-    build_system_user_from_token,
-    validate_psk,
-)
-from management.authorization.token_validator import ITSSOTokenValidator
-from tests.identity_request import IdentityRequest
-
 from unittest import mock
 from unittest.mock import Mock
 
-from rest_framework import serializers
+import requests
 from django.test import override_settings
+from management.authorization.token_validator import ITSSOTokenValidator
+from management.exceptions import InventoryAuthUnavailableError
+from management.models import Access, Group, Permission, Policy, Principal, Role
+from management.principal.view import VALID_PRINCIPAL_TYPE_VALUE
+from management.utils import (
+    access_for_principal,
+    account_id_for_tenant,
+    build_system_user_from_token,
+    get_inventory_auth_metadata,
+    get_principal,
+    get_principal_for_auth,
+    get_principal_from_request,
+    groups_for_principal,
+    is_valid_uuid,
+    policies_for_principal,
+    roles_for_principal,
+    validate_and_get_key,
+    validate_and_get_key_multi,
+    validate_psk,
+    value_to_list,
+)
+from rest_framework import serializers
+from tests.identity_request import IdentityRequest
+from tests.v2_util import get_or_create_test_permission
+
+from api.models import Tenant, User
 
 SERVICE_ACCOUNT_KEY = "service-account"
 
@@ -71,7 +71,7 @@ class UtilsTests(IdentityRequest):
 
         # setup data for the principal
         self.roleA = Role.objects.create(name="roleA", tenant=self.tenant)
-        self.permission = Permission.objects.create(permission="app:*:*", tenant=self.tenant)
+        self.permission = get_or_create_test_permission("app:*:*")
         self.accessA = Access.objects.create(permission=self.permission, role=self.roleA, tenant=self.tenant)
         self.policyA = Policy.objects.create(name="policyA", tenant=self.tenant)
         self.policyA.roles.add(self.roleA)

@@ -46,7 +46,7 @@ from migration_tool.in_memory_tuples import (
     subject,
 )
 from tests.identity_request import IdentityRequest
-from tests.v2_util import bootstrap_tenant_for_v2_test
+from tests.v2_util import bootstrap_tenant_for_v2_test, get_or_create_test_permission
 
 from api.models import Tenant
 
@@ -272,10 +272,7 @@ class RoleBindingServiceTests(IdentityRequest):
         )
 
         # Create permission and role
-        self.permission = Permission.objects.create(
-            permission="app:resource:read",
-            tenant=self.tenant,
-        )
+        self.permission = get_or_create_test_permission("app:resource:read")
 
         self.role = RoleV2.objects.create(
             name="test_role",
@@ -1256,8 +1253,8 @@ class BatchCreateRoleBindingTests(IdentityRequest):
             parent=self.default_workspace,
         )
 
-        self.permission1 = Permission.objects.create(permission="app:resource:read", tenant=self.tenant)
-        self.permission2 = Permission.objects.create(permission="app:resource:write", tenant=self.tenant)
+        self.permission1 = get_or_create_test_permission("app:resource:read")
+        self.permission2 = get_or_create_test_permission("app:resource:write")
 
         self.role_service = RoleV2Service()
         self.role1 = self.role_service.create(
@@ -2150,8 +2147,8 @@ class UpdateRoleBindingsForSubjectTests(_ReplicationAssertionsMixin, IdentityReq
         )
 
         # Create permissions and roles using RoleV2Service
-        self.permission1 = Permission.objects.create(permission="app:resource:read", tenant=self.tenant)
-        self.permission2 = Permission.objects.create(permission="app:resource:write", tenant=self.tenant)
+        self.permission1 = get_or_create_test_permission("app:resource:read")
+        self.permission2 = get_or_create_test_permission("app:resource:write")
 
         self.role_service = RoleV2Service()
         self.role1 = self.role_service.create(
@@ -2635,7 +2632,7 @@ class UpdateRoleBindingsForSubjectTests(_ReplicationAssertionsMixin, IdentityReq
             root_scope_permissions=[],
         )
 
-        tenant_perm = Permission.objects.create(permission="tenant_app:res:read", tenant=self.tenant)
+        tenant_perm = get_or_create_test_permission("tenant_app:res:read")
         tenant_role = RoleV2.objects.create(name="tenant_role", description="Tenant", tenant=self.tenant)
         tenant_role.permissions.add(tenant_perm)
 
@@ -2699,7 +2696,7 @@ class UpdateRoleBindingsForSubjectTests(_ReplicationAssertionsMixin, IdentityReq
             root_scope_permissions=["root_app:*:*"],
         )
 
-        root_perm = Permission.objects.create(permission="root_app:res:read", tenant=self.tenant)
+        root_perm = get_or_create_test_permission("root_app:res:read")
         root_role = RoleV2.objects.create(name="root_role", description="Root", tenant=self.tenant)
         root_role.permissions.add(root_perm)
 
@@ -2724,7 +2721,7 @@ class UpdateRoleBindingsForSubjectTests(_ReplicationAssertionsMixin, IdentityReq
         )
         scope_cache = PermissionScopeCache(scope_service)
 
-        explicit_perm = Permission.objects.create(permission="rbac:role_binding:read", tenant=self.tenant)
+        explicit_perm = get_or_create_test_permission("rbac:role_binding:read")
         explicit_role = RoleV2.objects.create(
             name="explicit_default", description="Explicit DEFAULT", tenant=self.tenant
         )
@@ -2777,8 +2774,8 @@ class UpdateRoleBindingsForSubjectTests(_ReplicationAssertionsMixin, IdentityReq
         )
         scope_cache = PermissionScopeCache(scope_service)
 
-        explicit_perm = Permission.objects.create(permission="explicit_app:resource:read", tenant=self.tenant)
-        granular_perm = Permission.objects.create(permission="other_app:resource:read", tenant=self.tenant)
+        explicit_perm = get_or_create_test_permission("explicit_app:resource:read")
+        granular_perm = get_or_create_test_permission("other_app:resource:read")
         mixed_role = RoleV2.objects.create(
             name="mixed_role", description="Both explicit-DEFAULT and workspace-granular", tenant=self.tenant
         )
@@ -2807,7 +2804,7 @@ class UpdateRoleBindingsForSubjectTests(_ReplicationAssertionsMixin, IdentityReq
         )
         scope_cache = PermissionScopeCache(scope_service)
 
-        granular_perm = Permission.objects.create(permission="other_app:resource:read", tenant=self.tenant)
+        granular_perm = get_or_create_test_permission("other_app:resource:read")
         granular_role = RoleV2.objects.create(name="ws_granular", description="Workspace-granular", tenant=self.tenant)
         granular_role.permissions.add(granular_perm)
 
@@ -2832,7 +2829,7 @@ class UpdateRoleBindingsForSubjectTests(_ReplicationAssertionsMixin, IdentityReq
         )
         scope_cache = PermissionScopeCache(scope_service)
 
-        explicit_perm = Permission.objects.create(permission="explicit_app:resource:read", tenant=self.tenant)
+        explicit_perm = get_or_create_test_permission("explicit_app:resource:read")
         explicit_role = RoleV2.objects.create(
             name="explicit_default", description="Explicit DEFAULT", tenant=self.tenant
         )
@@ -2858,7 +2855,7 @@ class UpdateRoleBindingsForSubjectTests(_ReplicationAssertionsMixin, IdentityReq
 
     def _create_all_scope_role(self, name="all_scope_role"):
         """Create and return a role with a single ALL-scoped permission."""
-        all_perm = Permission.objects.create(permission="all_app:resource:read", tenant=self.tenant)
+        all_perm = get_or_create_test_permission("all_app:resource:read")
         role = RoleV2.objects.create(name=name, description="Scope-agnostic", tenant=self.tenant)
         role.permissions.add(all_perm)
         return role
@@ -3412,7 +3409,7 @@ class UpdateRoleBindingsDefaultGroupCustomizationTests(IdentityRequest):
             parent=self.default_workspace,
         )
 
-        Permission.objects.create(permission="app:resource:read", tenant=self.tenant)
+        get_or_create_test_permission("app:resource:read")
         role_service = RoleV2Service()
         self.role1 = role_service.create(
             name="role1",
@@ -3542,8 +3539,8 @@ class PrepareToDeleteGroupV2Tests(_ReplicationAssertionsMixin, IdentityRequest):
             parent=self.default_workspace,
         )
 
-        Permission.objects.create(permission="app:resource:read", tenant=self.tenant)
-        Permission.objects.create(permission="app:resource:write", tenant=self.tenant)
+        get_or_create_test_permission("app:resource:read")
+        get_or_create_test_permission("app:resource:write")
         role_service = RoleV2Service()
         self.role1 = role_service.create(
             name="role1",
