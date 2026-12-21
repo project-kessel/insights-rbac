@@ -5381,7 +5381,7 @@ class InternalInventoryViewsetTests(BaseInternalViewsetTests):
         "internal.views.get_inventory_auth_metadata",
         return_value=[("authorization", "Bearer mocked_valid_token")],
     )
-    @patch("management.utils.create_client_channel")
+    @patch("internal.views.create_client_channel_inventory")
     @patch("management.inventory_checker.inventory_api_check.GroupPrincipalInventoryChecker.check_relationships")
     def test_inventory_group_assignments(self, mock_check_relationships, mock_create_channel, mock_get_token):
         """Test a request to check group assignments of inventory returns correct response."""
@@ -5467,7 +5467,7 @@ class InternalInventoryViewsetTests(BaseInternalViewsetTests):
         "internal.views.get_inventory_auth_metadata",
         return_value=[("authorization", "Bearer mocked_valid_token")],
     )
-    @patch("management.utils.create_client_channel")
+    @patch("internal.views.create_client_channel_inventory")
     @patch(
         "management.inventory_checker.inventory_api_check.BootstrappedTenantInventoryChecker.check_bootstrapped_tenant"
     )
@@ -5554,7 +5554,7 @@ class InternalInventoryViewsetTests(BaseInternalViewsetTests):
         "internal.views.get_inventory_auth_metadata",
         return_value=[("authorization", "Bearer mocked_valid_token")],
     )
-    @patch("management.utils.create_client_channel")
+    @patch("internal.views.create_client_channel_inventory")
     @patch("management.inventory_checker.inventory_api_check.WorkspaceRelationInventoryChecker.check_workspace")
     @patch("internal.views.check_workspace_relation")
     def test_inventory_workspace_relation(
@@ -5605,7 +5605,7 @@ class InternalInventoryViewsetTests(BaseInternalViewsetTests):
         "internal.views.get_inventory_auth_metadata",
         return_value=[("authorization", "Bearer mocked_valid_token")],
     )
-    @patch("management.utils.create_client_channel")
+    @patch("internal.views.create_client_channel_inventory")
     @patch(
         "management.inventory_checker.inventory_api_check.WorkspaceRelationInventoryChecker.check_workspace_descendants"
     )
@@ -5827,7 +5827,7 @@ class InternalInventoryViewsetTests(BaseInternalViewsetTests):
         "internal.views.get_inventory_auth_metadata",
         return_value=[("authorization", "Bearer mocked_valid_token")],
     )
-    @patch("management.utils.create_client_channel")
+    @patch("internal.views.create_client_channel_inventory")
     @patch("management.inventory_checker.inventory_api_check.RoleRelationInventoryChecker.check_role")
     @patch("internal.views.check_role")
     def test_inventory_check_role(
@@ -5884,7 +5884,7 @@ class InternalInventoryViewsetTests(BaseInternalViewsetTests):
         "internal.views.get_inventory_auth_metadata",
         return_value=[("authorization", "Bearer mocked_valid_token")],
     )
-    @patch("management.utils.create_client_channel")
+    @patch("internal.views.create_client_channel_inventory")
     @patch("management.inventory_checker.inventory_api_check.RoleRelationInventoryChecker.check_role")
     @patch("internal.views.check_role")
     def test_inventory_check_custom_role(
