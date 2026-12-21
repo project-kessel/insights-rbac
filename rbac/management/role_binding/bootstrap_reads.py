@@ -28,32 +28,44 @@ def _missing_grants(tenant: Tenant, mapping: TenantMapping):
         PlatformRoleV2.objects.filter(tenant__tenant_name=Tenant.PUBLIC_TENANT_NAME).values_list("uuid", "pk")
     )
     workspaces = {ws.type: ws for ws in Workspace.objects.built_in(tenant=tenant)}
-    groups = Group.objects.public_tenant_only().filter(Q(platform_default=True) | Q(admin_default=True))
+    public_groups = {}
+    for g in Group.objects.public_tenant_only().filter(Q(platform_default=True) | Q(admin_default=True)):
+        if g.admin_default:
+            public_groups[DefaultAccessType.ADMIN] = g
+        if g.platform_default:
+            public_groups[DefaultAccessType.USER] = g
     custom_default = Group.objects.filter(tenant=tenant, platform_default=True).exists()
     policy_service = GlobalPolicyIdService.shared()
+    access_types = [DefaultAccessType.ADMIN] if custom_default else [DefaultAccessType.ADMIN, DefaultAccessType.USER]
 
     rows = []
-    for group in groups:
-        access_type = DefaultAccessType.ADMIN if group.admin_default else DefaultAccessType.USER
-        if access_type == DefaultAccessType.USER and custom_default:
-            continue
+    for access_type in access_types:
+        group = public_groups.get(access_type)
         for scope in CONCRETE_SCOPES:
             binding_uuid = mapping.default_role_binding_uuid_for(access_type, scope)
             if binding_uuid in stored:
                 continue
+            if group is None:
+                group_name = "admin" if access_type == DefaultAccessType.ADMIN else "platform"
+                raise DefaultBindingPrerequisiteError(
+                    f"Public {group_name} default group matching query does not exist."
+                )
             role_uuid = platform_v2_role_uuid_for(access_type, scope, policy_service)
             role_id = roles.get(role_uuid)
             if role_id is None:
                 raise DefaultBindingPrerequisiteError(
                     f"Platform role {role_uuid} not found for {access_type} {scope.name.lower()} ({scope})"
                 )
-            workspace = workspaces.get(Workspace.Types.DEFAULT if scope == Scope.DEFAULT else Workspace.Types.ROOT)
             if scope == Scope.TENANT:
                 resource_type, resource_id = "tenant", tenant.tenant_resource_id()
-            elif workspace:
-                resource_type, resource_id = "workspace", str(workspace.id)
+                workspace = None
             else:
-                continue
+                workspace = workspaces.get(Workspace.Types.DEFAULT if scope == Scope.DEFAULT else Workspace.Types.ROOT)
+                if not workspace:
+                    raise DefaultBindingPrerequisiteError(
+                        f"Missing {scope.name.lower()} workspace for tenant {tenant.org_id}"
+                    )
+                resource_type, resource_id = "workspace", str(workspace.id)
             # Bootstrap creates the built-in workspaces and their grants together.
             created = workspace.created if workspace else group.created
             rows.append((binding_uuid, role_id, resource_type, resource_id, group.pk, created))

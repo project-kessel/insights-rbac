@@ -25,6 +25,7 @@ from unittest import skip
 from unittest.mock import ANY, patch
 from urllib.parse import parse_qs, urlparse
 
+from django.db import transaction
 from django.test import TestCase
 from django.test.utils import override_settings
 from django.urls import clear_url_caches, reverse
@@ -3439,6 +3440,52 @@ class DefaultBindingsAPITests(IdentityRequest):
                     error_detail = response.json().get("detail", "")
                     self.assertIn("platform role", error_detail.lower())
                     self.assertIn("not found", error_detail.lower())
+            transaction.set_rollback(True)
+
+    @patch(
+        "management.permissions.role_binding_access.RoleBindingKesselAccessPermission.has_permission",
+        return_value=True,
+    )
+    def test_bootstrap_grants_missing_public_default_group_reports_failure(self, mock_permission):
+        """When a required public default group is missing, both GETs report the failure."""
+        params = {
+            "resource_type": "workspace",
+            "resource_id": str(self.default_workspace.id),
+            "exclude_sources": "indirect",
+        }
+        with transaction.atomic():
+            Group.admin_default_set().public_tenant_only().delete()
+            for action in ("list", "by-subject"):
+                with self.subTest(action=action):
+                    url = reverse(f"v2_management:role-bindings-{action}")
+                    response = self.client.get(url, params, **self.headers)
+                    self.assertEqual(response.status_code, status.HTTP_500_INTERNAL_SERVER_ERROR)
+                    error_detail = response.json().get("detail", "")
+                    self.assertIn("admin", error_detail.lower())
+                    self.assertIn("default group", error_detail.lower())
+            transaction.set_rollback(True)
+
+    @patch(
+        "management.permissions.role_binding_access.RoleBindingKesselAccessPermission.has_permission",
+        return_value=True,
+    )
+    def test_bootstrap_grants_missing_workspace_reports_failure(self, mock_permission):
+        """When a required built-in workspace is missing, both GETs report the failure."""
+        params = {
+            "resource_type": "workspace",
+            "resource_id": str(self.default_workspace.id),
+            "exclude_sources": "indirect",
+        }
+        with transaction.atomic():
+            Workspace.objects.filter(id=self.default_workspace.id).delete()
+            for action in ("list", "by-subject"):
+                with self.subTest(action=action):
+                    url = reverse(f"v2_management:role-bindings-{action}")
+                    response = self.client.get(url, params, **self.headers)
+                    self.assertEqual(response.status_code, status.HTTP_500_INTERNAL_SERVER_ERROR)
+                    error_detail = response.json().get("detail", "")
+                    self.assertIn("workspace", error_detail.lower())
+                    self.assertIn("default", error_detail.lower())
             transaction.set_rollback(True)
 
     @skip("Flaky: fails intermittently in CI when tests run in parallel due to test isolation issues")

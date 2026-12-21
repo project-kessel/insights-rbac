@@ -674,7 +674,9 @@ role-binding list and by-subject GETs include the default grants from tenant boo
 their local binding rows are missing. If some default bindings are already stored, the GETs
 use those rows and supply only the missing grants from bootstrap. Both GETs expand platform
 roles into seeded child roles and apply the same filters and pagination to both sources.
-For grants supplied by bootstrap,
+If a grant must come from bootstrap but its platform role, public default group, or built-in
+workspace is missing, both GETs return an error instead of a partial list, including when no
+platform role was seeded at all. For grants supplied by bootstrap,
 the by-subject `last_modified` uses the built-in workspace creation time. A custom default group
 replaces the platform user grants. After opt-in, both GETs use the tenant's stored bindings.
 
