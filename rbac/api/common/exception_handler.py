@@ -25,7 +25,13 @@ from django.http import Http404
 from management.authorization.invalid_token import InvalidTokenError
 from management.authorization.missing_authorization import MissingAuthorizationError
 from management.authorization.unable_meet_prerequisites import UnableMeetPrerequisitesError
-from management.exceptions import InvalidFieldError, InventoryAuthUnavailableError, NotFoundError, RequiredFieldError
+from management.exceptions import (
+    DefaultBindingPrerequisiteError,
+    InvalidFieldError,
+    InventoryAuthUnavailableError,
+    NotFoundError,
+    RequiredFieldError,
+)
 from management.problem_details import single_problem_response_with_errors_for_context, v2_response_from_v1_errors
 from management.role.v2_exceptions import RolesNotFoundError
 from management.utils import api_path_prefix
@@ -116,6 +122,12 @@ def custom_exception_handler_v2(exc, context):
             detail="A Bearer token in an authorization header is required when performing service account operations.",
             context=context,
         )
+    elif isinstance(exc, DefaultBindingPrerequisiteError):
+        return single_problem_response_with_errors_for_context(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=str(exc),
+            context=context,
+        )
     elif isinstance(exc, UnableMeetPrerequisitesError):
         return single_problem_response_with_errors_for_context(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -194,6 +206,16 @@ def custom_exception_handler(exc, context):
             ),
             content_type="application/json",
             status=status.HTTP_401_UNAUTHORIZED,
+        )
+    elif isinstance(exc, DefaultBindingPrerequisiteError):
+        response = Response(
+            data=_generate_error_data_payload_response(
+                detail=str(exc),
+                context=context,
+                http_status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            ),
+            content_type="application/json",
+            status=status.HTTP_500_INTERNAL_SERVER_ERROR,
         )
     elif isinstance(exc, UnableMeetPrerequisitesError):
         response = Response(

@@ -4,6 +4,7 @@ from contextlib import contextmanager
 
 from django.db import connection
 from django.db.models import Q
+from management.exceptions import DefaultBindingPrerequisiteError
 from management.group.model import Group
 from management.group.platform import GlobalPolicyIdService
 from management.permission.scope_service import CONCRETE_SCOPES, Scope
@@ -26,8 +27,6 @@ def _missing_grants(tenant: Tenant, mapping: TenantMapping):
     roles = dict(
         PlatformRoleV2.objects.filter(tenant__tenant_name=Tenant.PUBLIC_TENANT_NAME).values_list("uuid", "pk")
     )
-    if not roles:
-        return []
     workspaces = {ws.type: ws for ws in Workspace.objects.built_in(tenant=tenant)}
     groups = Group.objects.public_tenant_only().filter(Q(platform_default=True) | Q(admin_default=True))
     custom_default = Group.objects.filter(tenant=tenant, platform_default=True).exists()
@@ -42,9 +41,12 @@ def _missing_grants(tenant: Tenant, mapping: TenantMapping):
             binding_uuid = mapping.default_role_binding_uuid_for(access_type, scope)
             if binding_uuid in stored:
                 continue
-            role_id = roles.get(platform_v2_role_uuid_for(access_type, scope, policy_service))
+            role_uuid = platform_v2_role_uuid_for(access_type, scope, policy_service)
+            role_id = roles.get(role_uuid)
             if role_id is None:
-                continue
+                raise DefaultBindingPrerequisiteError(
+                    f"Platform role {role_uuid} not found for {access_type} {scope.name.lower()} ({scope})"
+                )
             workspace = workspaces.get(Workspace.Types.DEFAULT if scope == Scope.DEFAULT else Workspace.Types.ROOT)
             if scope == Scope.TENANT:
                 resource_type, resource_id = "tenant", tenant.tenant_resource_id()

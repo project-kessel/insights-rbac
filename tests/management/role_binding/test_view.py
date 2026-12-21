@@ -3386,6 +3386,63 @@ class DefaultBindingsAPITests(IdentityRequest):
                 self.assertCountEqual(grants, expected)
                 self.assertEqual(set(bindings.values_list("uuid", flat=True)), stored_ids)
 
+    @patch(
+        "management.permissions.role_binding_access.RoleBindingKesselAccessPermission.has_permission",
+        return_value=True,
+    )
+    def test_bootstrap_grants_missing_platform_role_reports_failure(self, mock_permission):
+        """When a required platform role is missing from a seeded set, both GETs report the failure."""
+        params = {
+            "resource_type": "workspace",
+            "resource_id": str(self.default_workspace.id),
+            "exclude_sources": "indirect",
+        }
+        role_uuid = platform_v2_role_uuid_for(
+            DefaultAccessType.ADMIN, Scope.DEFAULT, GlobalPolicyIdService.shared()
+        )
+        deleted_role = PlatformRoleV2.objects.get(uuid=role_uuid)
+        role_attrs = {
+            "name": deleted_role.name,
+            "description": deleted_role.description,
+            "tenant": deleted_role.tenant,
+            "uuid": deleted_role.uuid,
+        }
+        deleted_role.delete()
+        try:
+            for action in ("list", "by-subject"):
+                with self.subTest(action=action):
+                    url = reverse(f"v2_management:role-bindings-{action}")
+                    response = self.client.get(url, params, **self.headers)
+                    self.assertEqual(response.status_code, status.HTTP_500_INTERNAL_SERVER_ERROR)
+                    error_detail = response.json().get("detail", "")
+                    self.assertIn("admin", error_detail.lower())
+                    self.assertIn("default", error_detail.lower())
+        finally:
+            PlatformRoleV2.objects.create(**role_attrs)
+
+    @patch(
+        "management.permissions.role_binding_access.RoleBindingKesselAccessPermission.has_permission",
+        return_value=True,
+    )
+    def test_bootstrap_grants_no_platform_roles_reports_failure(self, mock_permission):
+        """When no platform role was seeded at all, both GETs report the failure instead of an empty list."""
+        params = {
+            "resource_type": "workspace",
+            "resource_id": str(self.default_workspace.id),
+            "exclude_sources": "indirect",
+        }
+        with transaction.atomic():
+            PlatformRoleV2.objects.filter(tenant__tenant_name=Tenant.PUBLIC_TENANT_NAME).delete()
+            for action in ("list", "by-subject"):
+                with self.subTest(action=action):
+                    url = reverse(f"v2_management:role-bindings-{action}")
+                    response = self.client.get(url, params, **self.headers)
+                    self.assertEqual(response.status_code, status.HTTP_500_INTERNAL_SERVER_ERROR)
+                    error_detail = response.json().get("detail", "")
+                    self.assertIn("platform role", error_detail.lower())
+                    self.assertIn("not found", error_detail.lower())
+            transaction.set_rollback(True)
+
     @skip("Flaky: fails intermittently in CI when tests run in parallel due to test isolation issues")
     @patch(
         "management.permissions.role_binding_access.RoleBindingKesselAccessPermission.has_permission",
