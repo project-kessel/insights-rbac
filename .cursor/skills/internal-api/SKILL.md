@@ -1,6 +1,6 @@
 ---
 name: internal-api
-description: Call RBAC internal API endpoints in stage or prod via Turnpike (same routing as the relationship skill). Use when invoking /_private/api/ utils, tenant, relations, inventory, disaster recovery, or integration endpoints.
+description: Call RBAC internal API endpoints in stage or prod via Turnpike (same routing as the relationship skill). Use when invoking /_private/api/ utils, tenant, inventory, disaster recovery, or integration endpoints.
 ---
 
 # RBAC Internal API Tool
@@ -14,7 +14,7 @@ Django registers internal routes under `/_private/` (see `rbac/internal/urls.py`
 | Django path | Turnpike URL |
 |-------------|--------------|
 | `/_private/api/<rest>` | `${STAGE_DOMAIN}/api/rbac/<rest>` |
-| `/_private/api/relations/read_tuples/` | `${STAGE_DOMAIN}/api/rbac/relations/read_tuples/` |
+| `/_private/api/inventory/read_tuples/` | `${STAGE_DOMAIN}/api/rbac/inventory/read_tuples/` |
 | `/_private/api/utils/bootstrap_users_from_user_ids/` | `${STAGE_DOMAIN}/api/rbac/utils/bootstrap_users_from_user_ids/` |
 
 **Not covered by this skill:** `/_private/_s2s/` endpoints (PSK/JWT auth). Use oc exec or service credentials for those.
@@ -38,7 +38,7 @@ Run `.cursor/skills/internal-api/scripts/internal-api.sh`:
 sh .cursor/skills/internal-api/scripts/internal-api.sh <stage|prod> <METHOD> <path> [query_string] [json_body]
 ```
 
-- **path** — everything after `api/` in `rbac/internal/urls.py` (e.g. `utils/bootstrap_users_from_user_ids/`, `relations/read_tuples/`)
+- **path** — everything after `api/` in `rbac/internal/urls.py` (e.g. `utils/bootstrap_users_from_user_ids/`, `inventory/read_tuples/`)
 - **query_string** — optional, without `?` (e.g. `dry_run=true`)
 - **json_body** — optional JSON string for POST/PUT/PATCH
 
@@ -110,13 +110,13 @@ sh .cursor/skills/internal-api/scripts/internal-api.sh stage GET \
   username=jdoe
 ```
 
-### Relations API
+### Inventory API
 
 Same endpoints as the relationship skill; use either skill:
 
 ```bash
 sh .cursor/skills/internal-api/scripts/internal-api.sh stage POST \
-  relations/read_tuples/ \
+  inventory/read_tuples/ \
   '{"filter": {"resource_namespace": "rbac", "resource_type": "group", "resource_id": "<group_uuid>", "relation": "member", "subject_filter": {"subject_namespace": "rbac", "subject_type": "principal", "subject_id": ""}}}'
 ```
 
@@ -166,19 +166,13 @@ Paths below are the **script `path` argument** (after `/api/rbac/`). See `rbac/i
 
 Many other utils endpoints exist for migrations, cleanup, and destructive operations — check `rbac/internal/urls.py` before running them in prod.
 
-### Relations
-
-| Path |
-|------|
-| `relations/lookup_resource/` |
-| `relations/lookup_subjects/` |
-| `relations/check_relation/` |
-| `relations/read_tuples/` |
-
 ### Inventory
 
 | Path |
 |------|
+| `inventory/lookup_resource/` |
+| `inventory/lookup_subjects/` |
+| `inventory/read_tuples/` |
 | `inventory/bootstrap_tenants/<org_id>/` |
 | `inventory/group_assignments/<group_uuid>/` |
 | `inventory/check_workspace/<workspace_uuid>/` |
@@ -217,6 +211,6 @@ Many other utils endpoints exist for migrations, cleanup, and destructive operat
 
 ## Related skills
 
-- [relationship](../relationship/SKILL.md) — relations API with pre-built query examples
+- [relationship](../relationship/SKILL.md) — Inventory API read_tuples/lookup queries with pre-built examples
 - [gabi](../gabi/SKILL.md) — SQL against RBAC Postgres
 - [ephemeral-rbac](../ephemeral-rbac/SKILL.md) — internal API from inside ephemeral pods (no Turnpike)

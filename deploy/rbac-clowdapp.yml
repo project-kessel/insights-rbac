@@ -239,20 +239,6 @@ objects:
             value: ${WORKER_MIGRATE_AND_SEED_ON_INIT}
           - name: SA_NAME
             value: ${SA_NAME}
-          - name: RELATION_API_SERVER
-            value: ${RELATION_API_SERVER}
-          - name: RELATION_API_CLIENT_ID
-            valueFrom:
-              secretKeyRef:
-                key: rbac-client-id
-                name: service-accounts
-                optional: true
-          - name: RELATION_API_CLIENT_SECRET
-            valueFrom:
-              secretKeyRef:
-                key: rbac-client-secret
-                name: service-accounts
-                optional: true
           - name: INVENTORY_API_CLIENT_ID
             valueFrom:
               secretKeyRef:
@@ -560,21 +546,6 @@ objects:
             value: ${CLOWDER_ENABLED}
           - name: CW_NULL_WORKAROUND
             value: ${CW_NULL_WORKAROUND}
-            #Relations API variables
-          - name: RELATION_API_CLIENT_ID
-            valueFrom:
-              secretKeyRef:
-                key: rbac-client-id
-                name: service-accounts
-                optional: true
-          - name: RELATION_API_CLIENT_SECRET
-            valueFrom:
-              secretKeyRef:
-                key: rbac-client-secret
-                name: service-accounts
-                optional: true
-          - name: RELATION_API_SERVER
-            value: ${RELATION_API_SERVER}
             # Inventory API variables
           - name: INVENTORY_API_CLIENT_ID
             valueFrom:
@@ -887,21 +858,6 @@ objects:
             value: ${REPLICATION_TO_RELATION_ENABLED}
           - name: EPH_ENV
             value: ${EPH_ENV}
-          - name: RELATION_API_SERVER
-            value: ${RELATION_API_SERVER}
-          # Relations API variables
-          - name: RELATION_API_CLIENT_ID
-            valueFrom:
-              secretKeyRef:
-                key: rbac-client-id
-                name: service-accounts
-                optional: true
-          - name: RELATION_API_CLIENT_SECRET
-            valueFrom:
-              secretKeyRef:
-                key: rbac-client-secret
-                name: service-accounts
-                optional: true
           # Inventory API variables
           - name: INVENTORY_API_CLIENT_ID
             valueFrom:
@@ -2021,9 +1977,6 @@ parameters:
 - name: BONFIRE_DEPENDENCIES
   description: A comma separated list of non ClowdApp dependencies for bonfire to deploy
   value: "model-access-permissions-yml-stage,rbac-config-yml-stage,debezium-connector"
-- name: RELATION_API_SERVER
-  description: The gRPC API server to use for the relation
-  value: "localhost:9000"
 - name: INVENTORY_API_SERVER
   description: The gRPC API server to use for inventory api
   value: "localhost:9000"
@@ -2031,7 +1984,7 @@ parameters:
   description: The SSO token url to use for inventory api
   value: "http://keycloak:8080/auth/realms/redhat-external/protocol/openid-connect/token"
 - name: REPLICATION_TO_RELATION_ENABLED
-  description: Enable replication to Relation API
+  description: Enable replication of relation tuples to Kessel Inventory
   value: "True"
 - name: EPH_ENV
   description: Flag indicating deployment is in an ephemeral environment

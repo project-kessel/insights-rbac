@@ -58,7 +58,7 @@ class CustomRolePermissionCheckerTest(IdentityRequest):
         self.assertTrue(result)
 
     def _setup_relations_mocks(self, mock_create_channel, read_tuples_responses):
-        """Helper to set up Relations API mocks for ReadTuples.
+        """Helper to set up Inventory API mocks for ReadTuples.
 
         Args:
             mock_create_channel: Mock for create_client_channel_inventory

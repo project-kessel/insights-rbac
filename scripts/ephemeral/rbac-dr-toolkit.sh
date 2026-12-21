@@ -4,7 +4,7 @@
 # Toolkit for testing and simulating RBAC disaster recovery scenarios on
 # ephemeral clusters. Covers two recovery paths:
 #
-#   rbac-kessel   RBAC ↔ Kessel Relations out-of-sync after DB restore
+#   rbac-kessel   RBAC ↔ Kessel Inventory out-of-sync after DB restore
 #   rbac-hbi      RBAC ↔ HBI (Host-Based Inventory) out-of-sync after DB restore
 #
 # Each scenario follows five phases:
@@ -1065,7 +1065,7 @@ _read_kessel_workspace_tuples() {
     }
   }')
   local result
-  result=$(exec_private_curl POST /_private/api/relations/read_tuples/ \
+  result=$(exec_private_curl POST /_private/api/inventory/read_tuples/ \
     -H "Content-Type: application/json" -d "${filter_body}" 2>/dev/null) || {
     echo '{"tuples":[]}'
     return
@@ -1098,7 +1098,7 @@ _read_kessel_role_binding_tuples() {
     }
   }')
   local result
-  result=$(exec_private_curl POST /_private/api/relations/read_tuples/ \
+  result=$(exec_private_curl POST /_private/api/inventory/read_tuples/ \
     -H "Content-Type: application/json" -d "${filter_body}" 2>/dev/null) || {
     echo '{"tuples":[]}'
     return
@@ -1128,7 +1128,7 @@ _read_kessel_role_tuples() {
     }
   }')
   local result
-  result=$(exec_private_curl POST /_private/api/relations/read_tuples/ \
+  result=$(exec_private_curl POST /_private/api/inventory/read_tuples/ \
     -H "Content-Type: application/json" -d "${filter_body}" 2>/dev/null) || {
     echo '{"tuples":[]}'
     return
@@ -1158,7 +1158,7 @@ _read_kessel_group_tuples() {
     }
   }')
   local result
-  result=$(exec_private_curl POST /_private/api/relations/read_tuples/ \
+  result=$(exec_private_curl POST /_private/api/inventory/read_tuples/ \
     -H "Content-Type: application/json" -d "${filter_body}" 2>/dev/null) || {
     echo '{"tuples":[]}'
     return
@@ -1235,14 +1235,14 @@ _diagnose_replication() {
     echo -e "  ${DIM}[----]${NC} ${kafka_enabled}"
   fi
 
-  # 5. Kessel Relations server: can RBAC reach it?
-  echo -n "  5. Kessel Relations (gRPC)... "
+  # 5. Kessel Inventory server: can RBAC reach it?
+  echo -n "  5. Kessel Inventory (gRPC)... "
   local kessel_server
-  kessel_server=$(oc exec "${svc_pod}" -- sh -c 'echo "$RELATION_API_SERVER"' 2>/dev/null | tr -d '\r' || echo "?")
+  kessel_server=$(oc exec "${svc_pod}" -- sh -c 'echo "$INVENTORY_API_SERVER"' 2>/dev/null | tr -d '\r' || echo "?")
   if [[ -n "${kessel_server}" && "${kessel_server}" != "?" ]]; then
     good "configured → ${kessel_server}"
   else
-    bad "RELATION_API_SERVER not set"
+    bad "INVENTORY_API_SERVER not set"
   fi
 
   # 6. Try read_tuples for the actual workspace to see what Kessel returns
@@ -1263,7 +1263,7 @@ _diagnose_replication() {
   }')
 
   echo "  6. read_tuples query:"
-  echo -e "  ${DIM}   POST /_private/api/relations/read_tuples/${NC}"
+  echo -e "  ${DIM}   POST /_private/api/inventory/read_tuples/${NC}"
   echo -e "  ${DIM}   Filter: $(echo "${test_filter}" | jq -c .filter)${NC}"
   echo -e "  ${DIM}   Looking for: rbac/workspace:${ws_id}#parent@rbac/workspace:* ${NC}"
   echo ""
@@ -1273,7 +1273,7 @@ _diagnose_replication() {
   local test_pod test_identity test_url
   test_pod=$(get_pod_by_label "${RBAC_SERVICE_POD_LABEL}")
   test_identity=$(build_internal_identity_header 2>/dev/null)
-  test_url="http://localhost:8000/_private/api/relations/read_tuples/"
+  test_url="http://localhost:8000/_private/api/inventory/read_tuples/"
 
   local test_raw_full test_raw test_http_code test_stderr
   test_stderr=$(mktemp)
@@ -4032,7 +4032,7 @@ dr_kessel_post_check() {
     echo "    Corrective REMOVE : stale member tuples removed from Kessel"
     echo "    Skip              : consistent groups left unchanged"
     echo "    Corrective ADD    : missing member tuples restored in Kessel"
-    echo -e "  RBAC DB and Kessel Relations are ${GREEN}back in sync${NC}."
+    echo -e "  RBAC DB and Kessel Inventory are ${GREEN}back in sync${NC}."
     banner_ok "=================================================================="
   else
     banner_fail "=================================================================="

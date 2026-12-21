@@ -1438,7 +1438,7 @@ class RoleBindingListViewSetTest(IdentityRequest):
         "management.permissions.role_binding_access.RoleBindingKesselAccessPermission.has_permission",
         return_value=True,
     )
-    def test_list_exclude_sources_direct_without_relations_server(self, mock_permission, mock_lookup):
+    def test_list_exclude_sources_direct_without_inventory_server(self, mock_permission, mock_lookup):
         """Test that exclude_sources=direct without INVENTORY_API_SERVER returns empty."""
         url = self._get_list_url()
         resource_id = str(self.workspace.id)
@@ -2752,7 +2752,7 @@ class RoleBindingViewSetTest(IdentityRequest):
         return_value=True,
     )
     @patch("management.role_binding.util.inventory_api_client.settings")
-    def test_by_subject_exclude_sources_direct_without_relations_server(self, mock_settings, mock_permission):
+    def test_by_subject_exclude_sources_direct_without_inventory_server(self, mock_settings, mock_permission):
         """Test that exclude_sources=direct without INVENTORY_API_SERVER returns empty."""
         mock_settings.INVENTORY_API_SERVER = None
 
@@ -2832,7 +2832,7 @@ class RoleBindingViewSetTest(IdentityRequest):
         return_value=True,
     )
     @patch("management.role_binding.service.RoleBindingService._lookup_binding_uuids_via_relations")
-    def test_by_subject_exclude_sources_direct_excludes_direct_when_relations_returns_both(
+    def test_by_subject_exclude_sources_direct_excludes_direct_when_inventory_returns_both(
         self, mock_lookup, mock_permission
     ):
         """Test that exclude_sources=direct excludes direct bindings even when Inventory API returns both.
@@ -2978,7 +2978,7 @@ class RoleBindingViewSetTest(IdentityRequest):
         return_value=True,
     )
     @patch("management.role_binding.service.RoleBindingService._lookup_binding_uuids_via_relations")
-    def test_by_subject_exclude_sources_direct_with_relations_error(self, mock_lookup, mock_permission):
+    def test_by_subject_exclude_sources_direct_with_inventory_error(self, mock_lookup, mock_permission):
         """Test that exclude_sources=direct returns empty when Inventory API errors."""
         # Mock Inventory API to return None (error case)
         mock_lookup.return_value = None

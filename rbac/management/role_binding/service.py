@@ -220,7 +220,7 @@ class RoleBindingService:
 
         # Handle edge case: exclude_direct but no inherited bindings available
         if exclude_direct and binding_uuids is None:
-            # Relations API failed or not configured — cannot determine inherited bindings.
+            # Inventory API failed or not configured — cannot determine inherited bindings.
             # We still call .with_expanded_platform_roles() before .none() because
             # CursorPagination validates ordering fields via .order_by() even on empty
             # querysets, so the ``effective_role_created`` annotation must exist.
@@ -426,7 +426,7 @@ class RoleBindingService:
             Annotated QuerySet of Group objects
         """
         if exclude_direct and binding_uuids is None:
-            # Relations API failed — cannot determine inherited bindings, return empty
+            # Inventory API failed — cannot determine inherited bindings, return empty
             return Group.objects.none()
         elif exclude_direct and binding_uuids is not None:
             # Only inherited bindings by UUID (exclude direct)
@@ -620,7 +620,7 @@ class RoleBindingService:
         """
         # Build filter for bindings based on exclude_direct and binding_uuids
         if exclude_direct and binding_uuids is None:
-            # Relations API failed — cannot determine inherited bindings, return empty
+            # Inventory API failed — cannot determine inherited bindings, return empty
             return Principal.objects.none()
 
         binding_filter = self._build_binding_filter(
@@ -701,7 +701,7 @@ class RoleBindingService:
         return queryset
 
     def _lookup_binding_uuids_via_relations(self, resource_type: str, resource_id: str) -> Optional[list[str]]:
-        """Use the Relations API to resolve binding UUIDs that affect the given resource.
+        """Use the Inventory API to resolve binding UUIDs that affect the given resource.
 
         Uses the recursive 'binding' relation to find role_bindings on this resource
         and any parent resources in the hierarchy.

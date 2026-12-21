@@ -44,8 +44,8 @@ if [ -z "$PROXY" ]; then
     exit 1
 fi
 
-RELATIONSHIP_STAGE_URL="${STAGE_DOMAIN}/api/rbac/relations"
-RELATIONSHIP_PROD_URL="${PROD_DOMAIN}/api/rbac/relations"
+RELATIONSHIP_STAGE_URL="${STAGE_DOMAIN}/api/rbac/inventory"
+RELATIONSHIP_PROD_URL="${PROD_DOMAIN}/api/rbac/inventory"
 
 # Construct Turnpike Session URLs from domain
 TURNPIKE_STAGE_URL="${STAGE_DOMAIN}/api/turnpike/session/"

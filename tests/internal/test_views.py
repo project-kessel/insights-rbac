@@ -4538,7 +4538,7 @@ def invalid_destructive_time():
     return timezone.now() - timedelta(hours=1)
 
 
-class InternalRelationsViewsetTests(BaseInternalViewsetTests):
+class InternalInventoryViewsetTests(BaseInternalViewsetTests):
     """Test the /_private/api/inventory/ lookup/read_tuples endpoints from internal viewset."""
 
     @patch(

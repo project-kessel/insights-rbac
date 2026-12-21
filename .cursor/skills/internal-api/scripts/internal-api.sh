@@ -28,8 +28,8 @@ Examples:
   # POST with query and body
   sh internal-api.sh stage POST utils/bootstrap_users_from_user_ids/ dry_run=true '{"user_ids":["12345"]}'
 
-  # Relations API (same routing as relationship skill)
-  sh internal-api.sh stage POST relations/read_tuples/ '{"filter": {...}}'
+  # Inventory API (same routing as relationship skill)
+  sh internal-api.sh stage POST inventory/read_tuples/ '{"filter": {...}}'
 
 Endpoint reference: rbac/internal/urls.py
 EOF

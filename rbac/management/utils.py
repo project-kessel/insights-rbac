@@ -248,24 +248,6 @@ def get_inventory_auth_metadata() -> list:
 
 
 @contextmanager
-def create_client_channel(addr):
-    """Create secure channel for grpc requests for relations api.
-
-    Uses insecure channel in development/Clowder environments.
-    Uses TLS in production environments.
-    """
-    if settings.DEVELOPMENT or os.getenv("CLOWDER_ENABLED", "false").lower() == "true":
-        # Flag for local dev or Clowder (avoids ssl error)
-        channel = grpc.insecure_channel(addr)
-        yield channel
-    else:
-        # Use TLS for secure channel in production
-        ssl_credentials = grpc.ssl_channel_credentials()
-        secure_channel = grpc.secure_channel(addr, ssl_credentials)
-        yield secure_channel
-
-
-@contextmanager
 def create_client_channel_inventory(addr):
     """Create secure channel for grpc requests for inventory api.
 
@@ -277,25 +259,6 @@ def create_client_channel_inventory(addr):
         channel = grpc.insecure_channel(addr)
         yield channel
     else:
-        ssl_credentials = grpc.ssl_channel_credentials()
-        secure_channel = grpc.secure_channel(addr, ssl_credentials)
-        yield secure_channel
-
-
-@contextmanager
-def create_client_channel_relation(addr):
-    """Create secure channel for grpc requests for relations api.
-
-    Uses insecure channel in development/Clowder environments.
-    Uses TLS in production environments.
-    Authentication is handled via JWT tokens passed in gRPC metadata.
-    """
-    if settings.DEVELOPMENT or os.getenv("CLOWDER_ENABLED", "false").lower() == "true":
-        # Flag for local dev or Clowder (avoids ssl error)
-        channel = grpc.insecure_channel(addr)
-        yield channel
-    else:
-        # Use TLS for secure channel in production
         ssl_credentials = grpc.ssl_channel_credentials()
         secure_channel = grpc.secure_channel(addr, ssl_credentials)
         yield secure_channel

@@ -128,7 +128,7 @@ Optional env checks on the pod:
 oc exec -n ephemeral-<id> deploy/rbac-service -c rbac-service -- python -c "
 import os
 print('REPLICATION_TO_RELATION_ENABLED=', os.environ.get('REPLICATION_TO_RELATION_ENABLED'))
-print('RELATION_API_SERVER=', os.environ.get('RELATION_API_SERVER'))
+print('INVENTORY_API_SERVER=', os.environ.get('INVENTORY_API_SERVER'))
 "
 ```
 

@@ -51,11 +51,10 @@ Use `RelationTuple` from `management/inventory_replicator/types.py` instead of r
 
 ### gRPC Channel Creation
 
-Channel factories in `management/utils.py`:
+Channel factory in `management/utils.py`:
 - `create_client_channel_inventory(addr)` -- Inventory API (OAuth2 credentials). Used by the replicator, the inventory checkers and the permission classes.
-- `create_client_channel_relation(addr)` and `create_client_channel(addr)` -- legacy Relations API factories; no callers since the replicator moved to the Inventory API.
 
-All use insecure channels when `DEVELOPMENT=True` or `CLOWDER_ENABLED=true`, TLS otherwise. Always use as context managers.
+Uses insecure channels when `DEVELOPMENT=True` or `CLOWDER_ENABLED=true`, TLS otherwise. Always use as a context manager.
 
 ### Auth for Inventory API
 

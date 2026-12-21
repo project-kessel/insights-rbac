@@ -1,4 +1,4 @@
-"""Validation schemas for /_private/api/relations/ and /_private/api/inventory/ endpoints."""
+"""Validation schemas for /_private/api/inventory/ endpoints."""
 
 # Schemas for the Inventory API's tuple filter format (kessel.inventory.v1beta2 RelationTupleFilter).
 SUBJECT_FILTER_SCHEMA = {
