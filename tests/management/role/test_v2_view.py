@@ -31,9 +31,9 @@ from management.audit_log.model import AuditLog
 from management.inventory_replicator.noop_replicator import NoopReplicator
 from management.inventory_replicator.outbox_replicator import OutboxReplicator
 from management.models import Permission, Workspace
-from management.permission.scope_service import ImplicitResourceService, PermissionScopeCache
+from management.permission.scope_service import ImplicitResourceService, PermissionScopeCache, permission_scope_cache
 from management.problem_details import ProblemType
-from management.role.definer import seed_roles
+from management.role.definer import seed_permissions, seed_roles
 from management.role.v2_model import CustomRoleV2, PlatformRoleV2, RoleV2, SeededRoleV2
 from management.role.v2_role_scope import v2_role_excluded_application_permission_ids_cache
 from management.role.v2_service import RoleV2Service
@@ -46,13 +46,14 @@ from tests.identity_request import IdentityRequest
 from tests.v2_util import (
     assert_problem_details_response_with,
     bootstrap_tenant_for_v2_test,
+    get_or_create_test_permission,
     is_problem_details_response,
 )
 
 from api.models import Tenant
 from rbac import urls
 
-CACHE_PATCH_TARGET = "management.role.v2_service.permission_scope_cache"
+CACHE_PATCH_TARGET = "management.role.v2_util.permission_scope_cache"
 
 
 def _scope_cache(tenant_perms="", root_perms="", default_perms=""):
@@ -94,18 +95,9 @@ class RoleV2RetrieveViewTest(IdentityRequest):
         )
 
         # Create permissions (use test-namespaced names to avoid conflicts with seed_roles())
-        self.permission1 = Permission.objects.create(
-            permission="testapp:hosts:read",
-            tenant=self.tenant,
-        )
-        self.permission2 = Permission.objects.create(
-            permission="testapp:hosts:write",
-            tenant=self.tenant,
-        )
-        self.permission3 = Permission.objects.create(
-            permission="testapp:reports:read",
-            tenant=self.tenant,
-        )
+        self.permission1 = get_or_create_test_permission("testapp:hosts:read")
+        self.permission2 = get_or_create_test_permission("testapp:hosts:write")
+        self.permission3 = get_or_create_test_permission("testapp:reports:read")
 
         # Create a custom role
         self.custom_role = CustomRoleV2.objects.create(
@@ -393,10 +385,7 @@ class RoleV2RetrieveViewTest(IdentityRequest):
         # Add 10 permissions
         permissions = []
         for i in range(10):
-            perm = Permission.objects.create(
-                permission=f"app{i}:resource{i}:action{i}",
-                tenant=self.tenant,
-            )
+            perm = get_or_create_test_permission(f"app{i}:resource{i}:action{i}")
             permissions.append(perm)
             many_permissions_role.permissions.add(perm)
 
@@ -494,16 +483,22 @@ class RoleV2ViewSetTests(IdentityRequest):
         self.delete_url = reverse("v2_management:roles-bulk-destroy")
 
         # Create test permissions (use test-namespaced names to avoid conflicts with seed_roles())
-        self.permission1 = Permission.objects.create(permission="test:resource:read", tenant=self.tenant)
-        self.permission2 = Permission.objects.create(permission="testapp:hosts:read", tenant=self.tenant)
-        self.permission3 = Permission.objects.create(permission="testapp:hosts:write", tenant=self.tenant)
-        self.permission4 = Permission.objects.create(permission="testapp:reports:read", tenant=self.tenant)
+        self.permission1 = get_or_create_test_permission("test:resource:read")
+        self.permission2 = get_or_create_test_permission("testapp:hosts:read")
+        self.permission3 = get_or_create_test_permission("testapp:hosts:write")
+        self.permission4 = get_or_create_test_permission("testapp:reports:read")
 
         self.permission1_data = {"application": "testapp", "resource_type": "hosts", "operation": "read"}
 
         # Create a role for list tests
         self.role = RoleV2.objects.create(name="test_role", description="Test description", tenant=self.tenant)
         self.role.permissions.add(self.permission1)
+
+        permission_scope_cache.invalidate()
+
+    def tearDown(self):
+        permission_scope_cache.invalidate()
+        super().tearDown()
 
     def _assert_audit_log(self, action: str, description: str):
         audit_logs = self.client.get("/api/rbac/v1/auditlogs/").data["data"]
@@ -968,7 +963,7 @@ class RoleV2ViewSetTests(IdentityRequest):
     @patch(CACHE_PATCH_TARGET, _scope_cache(tenant_perms="tenant_app:*:*", root_perms="root_app:*:*"))
     def test_list_roles_filter_by_resource_type_tenant(self):
         """Test that resource_type=tenant returns only tenant-scoped roles."""
-        tenant_perm = Permission.objects.create(permission="tenant_app:res:read", tenant=self.tenant)
+        tenant_perm = get_or_create_test_permission("tenant_app:res:read")
         tenant_role = RoleV2.objects.create(name="tenant_role", description="Tenant", tenant=self.tenant)
         tenant_role.permissions.add(tenant_perm)
 
@@ -983,7 +978,7 @@ class RoleV2ViewSetTests(IdentityRequest):
     @patch(CACHE_PATCH_TARGET, _scope_cache(tenant_perms="tenant_app:*:*", root_perms="root_app:*:*"))
     def test_list_roles_filter_by_resource_type_workspace(self):
         """Test that resource_type=workspace (no resource_id) returns only DEFAULT-scoped roles."""
-        tenant_perm = Permission.objects.create(permission="tenant_app:res:read", tenant=self.tenant)
+        tenant_perm = get_or_create_test_permission("tenant_app:res:read")
         tenant_role = RoleV2.objects.create(name="tenant_role", description="Tenant", tenant=self.tenant)
         tenant_role.permissions.add(tenant_perm)
 
@@ -996,9 +991,9 @@ class RoleV2ViewSetTests(IdentityRequest):
         self.assertNotIn("tenant_role", names)
 
     @patch(CACHE_PATCH_TARGET, _scope_cache(tenant_perms="tenant_app:*:*"))
-    def test_list_roles_filter_excludes_mixed_scope_from_workspace(self):
-        """A role with both default and tenant permissions should not appear for resource_type=workspace."""
-        tenant_perm = Permission.objects.create(permission="tenant_app:res:read", tenant=self.tenant)
+    def test_list_roles_filter_includes_mixed_scope_for_workspace(self):
+        """A role with both default and tenant permissions should be included for resource_type=workspace."""
+        tenant_perm = get_or_create_test_permission("tenant_app:res:read")
         mixed_role = RoleV2.objects.create(name="mixed_role", description="Mixed", tenant=self.tenant)
         mixed_role.permissions.add(self.permission1, tenant_perm)
 
@@ -1006,13 +1001,13 @@ class RoleV2ViewSetTests(IdentityRequest):
         response = self.client.get(url, **self.headers)
 
         names = {r["name"] for r in response.data["data"]}
-        self.assertNotIn("mixed_role", names)
+        self.assertIn("mixed_role", names)
 
     @patch(CACHE_PATCH_TARGET, _scope_cache(tenant_perms="tenant_app:*:*", root_perms="root_app:*:*"))
     def test_list_roles_resource_type_workspace_root_resource_id_only_root_scoped(self):
         """resource_id=root workspace UUID lists only roles whose highest scope is ROOT."""
-        root_perm = Permission.objects.create(permission="root_app:res:read", tenant=self.tenant)
-        def_perm = Permission.objects.create(permission="def_only:res:read", tenant=self.tenant)
+        root_perm = get_or_create_test_permission("root_app:res:read")
+        def_perm = get_or_create_test_permission("def_only:res:read")
         root_only = RoleV2.objects.create(name="root_only", description="R", tenant=self.tenant)
         root_only.permissions.add(root_perm)
         def_only = RoleV2.objects.create(name="def_only", description="D", tenant=self.tenant)
@@ -1030,8 +1025,8 @@ class RoleV2ViewSetTests(IdentityRequest):
     @patch(CACHE_PATCH_TARGET, _scope_cache(tenant_perms="tenant_app:*:*", root_perms="root_app:*:*"))
     def test_list_roles_resource_type_workspace_default_resource_id_only_default_scoped(self):
         """resource_id=default (or any non-root) workspace lists only DEFAULT-scoped roles."""
-        root_perm = Permission.objects.create(permission="root_app:res:read", tenant=self.tenant)
-        def_perm = Permission.objects.create(permission="def_for_cmp:res:read", tenant=self.tenant)
+        root_perm = get_or_create_test_permission("root_app:res:read")
+        def_perm = get_or_create_test_permission("def_for_cmp:res:read")
         root_r = RoleV2.objects.create(name="root_scoped", description="R2", tenant=self.tenant)
         root_r.permissions.add(root_perm)
         def_r = RoleV2.objects.create(name="def_scoped", description="D2", tenant=self.tenant)
@@ -1055,7 +1050,7 @@ class RoleV2ViewSetTests(IdentityRequest):
     @patch(CACHE_PATCH_TARGET, _scope_cache(tenant_perms="tenant_app:*:*"))
     def test_list_roles_tenant_resource_id_accepted(self):
         """Tenant resource_id (domain/org_id) is accepted for resource_type=tenant."""
-        tenant_perm = Permission.objects.create(permission="tenant_app:res:read", tenant=self.tenant)
+        tenant_perm = get_or_create_test_permission("tenant_app:res:read")
         tenant_role = RoleV2.objects.create(name="tenant_role", description="Tenant", tenant=self.tenant)
         tenant_role.permissions.add(tenant_perm)
 
@@ -1073,7 +1068,7 @@ class RoleV2ViewSetTests(IdentityRequest):
     )
     def test_list_roles_resource_type_tenant_includes_custom_tenant_scoped_role(self):
         """resource_type=tenant returns custom roles whose highest scope is tenant."""
-        tenant_perm = Permission.objects.create(permission="tenant_app:res:read", tenant=self.tenant)
+        tenant_perm = get_or_create_test_permission("tenant_app:res:read")
         custom_tenant_role = CustomRoleV2.objects.create(
             name="custom_tenant_role",
             description="Custom tenant scoped",
@@ -1099,7 +1094,7 @@ class RoleV2ViewSetTests(IdentityRequest):
     @patch(CACHE_PATCH_TARGET, _scope_cache(tenant_perms="tenant_app:*:*"))
     def test_list_roles_resource_tenant_org_id_accepted(self):
         """resource.tenant.org_id resolves to tenant resource_id like role bindings."""
-        tenant_perm = Permission.objects.create(permission="tenant_app:res:read", tenant=self.tenant)
+        tenant_perm = get_or_create_test_permission("tenant_app:res:read")
         tenant_role = RoleV2.objects.create(name="tenant_role", description="Tenant", tenant=self.tenant)
         tenant_role.permissions.add(tenant_perm)
 
@@ -1122,7 +1117,7 @@ class RoleV2ViewSetTests(IdentityRequest):
     @patch(CACHE_PATCH_TARGET, _scope_cache(tenant_perms="tenant_app:*:*", root_perms="root_app:*:*"))
     def test_list_roles_without_resource_type_returns_all_scopes(self):
         """Test that omitting resource_type returns roles from all scopes."""
-        tenant_perm = Permission.objects.create(permission="tenant_app:res:read", tenant=self.tenant)
+        tenant_perm = get_or_create_test_permission("tenant_app:res:read")
         tenant_role = RoleV2.objects.create(name="tenant_role", description="Tenant", tenant=self.tenant)
         tenant_role.permissions.add(tenant_perm)
 
@@ -1160,7 +1155,7 @@ class RoleV2ViewSetTests(IdentityRequest):
     @patch(CACHE_PATCH_TARGET, _scope_cache(tenant_perms="tenant_app:*:*"))
     def test_list_roles_resource_type_combined_with_name(self):
         """Test that resource_type and name filters can be combined."""
-        tenant_perm = Permission.objects.create(permission="tenant_app:res:read", tenant=self.tenant)
+        tenant_perm = get_or_create_test_permission("tenant_app:res:read")
         tenant_role = RoleV2.objects.create(name="tenant_role", description="Tenant", tenant=self.tenant)
         tenant_role.permissions.add(tenant_perm)
 
@@ -2163,6 +2158,7 @@ class RoleV2ViewSetTests(IdentityRequest):
 
     def test_delete_seeded(self):
         """Test that deleting a seeded role fails with status 400, not 404."""
+        seed_permissions()
         seed_roles()
 
         seeded_role = SeededRoleV2.objects.first()
@@ -2176,6 +2172,7 @@ class RoleV2ViewSetTests(IdentityRequest):
 
     def test_delete_mix_of_custom_and_seeded_returns_400(self):
         """Test that bulk-deleting a mix of custom + seeded roles returns 400 and deletes nothing."""
+        seed_permissions()
         seed_roles()
         seeded_role = SeededRoleV2.objects.first()
         self.assertIsNotNone(seeded_role)
@@ -2269,7 +2266,7 @@ class RoleV2ViewSetAtomicWiringTests(IdentityRequest):
             )
         )
 
-        Permission.objects.create(permission="app:resource:read", tenant=self.tenant)
+        get_or_create_test_permission("app:resource:read")
         self.role = RoleV2.objects.create(name="wiring_role", tenant=self.tenant)
 
     def tearDown(self):

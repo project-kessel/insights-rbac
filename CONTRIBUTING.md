@@ -14,8 +14,12 @@ Thank you for contributing to the RBAC service. This guide covers the workflows,
 2. Install dependencies:
 
    ```bash
-   pipenv install --dev
+   pipenv sync --dev
+   make install-tools
    ```
+
+   The test runner and Git hooks use `tools/Pipfile.lock` in a separate
+   environment. Run `make install-tools` again when that lock changes.
 
    See the [README quick start](README.md#quick-start) for prerequisites and
    local configuration, including PostgreSQL and Redis.

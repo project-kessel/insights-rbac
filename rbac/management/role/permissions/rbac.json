@@ -1,0 +1,21 @@
+{
+    "*": [
+        {
+            "verb": "read"
+        },
+        {
+            "verb": "*"
+        }
+    ],
+    "principal": [
+        {
+            "verb": "read"
+        },
+        {
+            "verb": "write"
+        },
+        {
+            "verb": "*"
+        }
+    ]
+}

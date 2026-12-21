@@ -2,36 +2,35 @@ import datetime
 from unittest.mock import patch
 
 from django.conf import settings
-from django.core.management import call_command, CommandError
+from django.core.management import CommandError, call_command
 from django.test.utils import override_settings
-
 from management.group.definer import seed_group
 from management.group.platform import GlobalPolicyIdService
 from management.inventory_replicator.outbox_replicator import OutboxReplicator
+from management.models import Group
 from management.tenant_mapping.model import TenantMapping
 from management.tenant_service import V2TenantBootstrapService
 from migration_tool.in_memory_tuples import (
     InMemoryRelationReplicator,
     InMemoryTuples,
+    RelationPredicate,
     all_of,
-    resource,
     one_of,
     relation,
-    RelationPredicate,
+    resource,
     subject,
 )
 from tests.management.role.test_dual_write import DualWriteTestCase
+from tests.v2_util import override_scopes
 
 from api.models import Tenant
-from management.models import Group, Role
 
 
 @override_settings(
     V2_BOOTSTRAP_TENANT=True,
     REPLICATON_TO_RELATION_ENABLED=True,
-    ROOT_SCOPE_PERMISSIONS="root:*:*",
-    TENANT_SCOPE_PERMISSIONS="tenant:*:*",
 )
+@override_scopes(root="root:*:*", tenant="tenant:*:*")
 class TestBootstrapTenants(DualWriteTestCase):
     def setUp(self):
         Tenant.objects.exclude(tenant_name="public").delete()

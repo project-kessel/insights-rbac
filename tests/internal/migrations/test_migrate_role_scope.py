@@ -4,9 +4,11 @@ from management.permission.scope_service import Scope
 from management.role.model import RoleScopeState
 from migration_tool.in_memory_tuples import InMemoryRelationReplicator
 from tests.management.role.test_dual_write import DualWriteTestCase
+from tests.v2_util import override_scopes
 
 
-@override_settings(ATOMIC_RETRY_DISABLED=True, ROOT_SCOPE_PERMISSIONS="", TENANT_SCOPE_PERMISSIONS="")
+@override_settings(ATOMIC_RETRY_DISABLED=True)
+@override_scopes.all_default()
 class MigrateRoleScopeTest(DualWriteTestCase):
     def setUp(self):
         super().setUp()
@@ -19,7 +21,7 @@ class MigrateRoleScopeTest(DualWriteTestCase):
     def _do_migrate(self):
         migrate_role_scope_if_changed(self.role, InMemoryRelationReplicator(self.tuples))
 
-    @override_settings(ROOT_SCOPE_PERMISSIONS="", TENANT_SCOPE_PERMISSIONS="rbac:*:*")
+    @override_scopes(root="", tenant="rbac:*:*")
     def test_migrate_unmigrated_role(self):
         self.expect_1_role_binding_to_workspace(
             self.default_workspace(),
@@ -29,7 +31,7 @@ class MigrateRoleScopeTest(DualWriteTestCase):
 
         RoleScopeState.objects.create(role=(self.role), version=1, computed_scopes=[Scope.ROOT], migrated=False)
 
-        with self.settings(ROOT_SCOPE_PERMISSIONS="rbac:*:*", TENANT_SCOPE_PERMISSIONS=""):
+        with override_scopes(root="rbac:*:*", tenant=""):
             self._do_migrate()
 
         self.role.refresh_from_db()
@@ -52,7 +54,7 @@ class MigrateRoleScopeTest(DualWriteTestCase):
 
         RoleScopeState.objects.create(role=self.role, version=1, computed_scopes=[Scope.ROOT], migrated=True)
 
-        with self.settings(ROOT_SCOPE_PERMISSIONS="rbac:*:*", TENANT_SCOPE_PERMISSIONS=""):
+        with override_scopes(root="rbac:*:*"):
             self._do_migrate()
 
         self.role.refresh_from_db()
@@ -76,7 +78,7 @@ class MigrateRoleScopeTest(DualWriteTestCase):
 
         RoleScopeState.objects.create(role=(self.role), version=1, computed_scopes=[Scope.ROOT], migrated=False)
 
-        with self.settings(ROOT_SCOPE_PERMISSIONS="", TENANT_SCOPE_PERMISSIONS="rbac:*:*"):
+        with override_scopes(tenant="rbac:*:*"):
             self._do_migrate()
 
         self.role.refresh_from_db()
@@ -92,7 +94,7 @@ class MigrateRoleScopeTest(DualWriteTestCase):
     def test_no_migrate_new_role(self):
         self.assertFalse(RoleScopeState.objects.filter(role=self.role).exists())
 
-        with self.settings(ROOT_SCOPE_PERMISSIONS="", TENANT_SCOPE_PERMISSIONS=""):
+        with override_scopes.all_default():
             self._do_migrate()
 
         self.assertFalse(RoleScopeState.objects.filter(role=self.role).exists())

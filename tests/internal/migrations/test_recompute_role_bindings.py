@@ -1,29 +1,27 @@
+from django.test import override_settings
 from internal.migrations.recompute_role_bindings import recompute_tenant_role_bindings
 from management.group.definer import seed_group
 from management.group.platform import GlobalPolicyIdService
 from management.permission.scope_service import CONCRETE_SCOPES, Scope
-from management.role.definer import seed_roles
+from management.role.definer import seed_permissions, seed_roles
 from management.role.model import BindingMapping
 from management.role.platform import platform_v2_role_uuid_for
 from management.role.v2_model import CustomRoleV2
 from management.role_binding.model import RoleBinding
 from management.role_binding.service import RoleBindingService
 from management.tenant_mapping.model import DefaultAccessType, TenantMapping
-from migration_tool.in_memory_tuples import InMemoryRelationReplicator, all_of, relation, subject, resource
+from migration_tool.in_memory_tuples import InMemoryRelationReplicator, all_of, relation, resource, subject
 from tests.management.role.test_dual_write import DualWriteTestCase
-from django.test import override_settings
-
 from tests.util import assert_v1_v2_tuples_fully_consistent
-from tests.v2_util import bootstrap_tenant_for_v2_test
+from tests.v2_util import bootstrap_tenant_for_v2_test, override_scopes
 
 
 @override_settings(
     ATOMIC_RETRY_DISABLED=True,
-    TENANT_SCOPE_PERMISSIONS="",
-    ROOT_SCOPE_PERMISSIONS="",
     V2_BOOTSTRAP_TENANT=True,
     REPLICATION_TO_RELATION_ENABLED=True,
 )
+@override_scopes.all_default()
 class RecomputeRoleBindingsTest(DualWriteTestCase):
     def _do_recompute(self):
         recompute_tenant_role_bindings(tenant=self.tenant, replicator=InMemoryRelationReplicator(self.tuples))
@@ -87,6 +85,7 @@ class RecomputeRoleBindingsTest(DualWriteTestCase):
     def _do_test_preserve_default_access(self, *, custom_default_group: bool):
         # Create default access roles and groups, which are needed by RoleBindingService to create default access
         # bindings.
+        seed_permissions()
         seed_roles()
         seed_group()
 

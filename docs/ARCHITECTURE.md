@@ -211,4 +211,6 @@ The service runs on OpenShift via Clowder (Red Hat's application deployment fram
 - **PostgreSQL 16**: Primary data store
 - **Redis**: Cache and Celery broker
 
+The user and service-account ID population jobs, role seeding job, and forced tenant bootstrap job use the same `IMAGE` and `IMAGE_TAG` as the RBAC server. Each job invocation therefore runs the management command from the release configured for its environment.
+
 Configuration is environment-variable driven. In Clowder-managed environments, database and Kafka connection details are injected automatically via `app-common-python`.

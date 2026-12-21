@@ -20,12 +20,22 @@ import concurrent.futures
 import uuid
 from unittest.mock import patch
 
-from api.models import Tenant
 from django.test import TestCase, override_settings
-from management.principal.model import Principal as PrincipalModel
-from management.inventory_replicator.outbox_replicator import OutboxReplicator
+from management.exceptions import InvalidFieldError, NotFoundError, RequiredFieldError
 from management.inventory_replicator.inventory_replicator import InventoryReplicator, ReplicationEventType
+from management.inventory_replicator.outbox_replicator import OutboxReplicator
+from management.models import Group, Permission, Principal, Role, Workspace
+from management.permission.scope_service import ImplicitResourceService, PermissionScopeCache
+from management.principal.model import Principal as PrincipalModel
+from management.role.v2_model import PlatformRoleV2, RoleV2, SeededRoleV2
+from management.role.v2_service import RoleV2Service
+from management.role_binding.model import RoleBinding, RoleBindingGroup, RoleBindingPrincipal
+from management.role_binding.serializer import RoleBindingByGroupSerializer, RoleBindingFieldSelection
+from management.role_binding.service import API_PRINCIPAL_SOURCE, CreateBindingRequest, RoleBindingService
+from management.role_binding.util import parse_resource_type
+from management.tenant_mapping.model import TenantMapping
 from management.tenant_mapping.v2_activation import assert_v1_write_allowed, is_v2_write_activated
+from management.utils import FieldSelectionValidationError
 from migration_tool.in_memory_tuples import (
     InMemoryRelationReplicator,
     InMemoryTuples,
@@ -35,20 +45,10 @@ from migration_tool.in_memory_tuples import (
     resource_type,
     subject,
 )
-
-from management.models import Group, Permission, Principal, Role, Workspace
-from management.permission.scope_service import ImplicitResourceService, PermissionScopeCache
-from management.role.v2_model import PlatformRoleV2, RoleV2, SeededRoleV2
-from management.role.v2_service import RoleV2Service
-from management.exceptions import InvalidFieldError, NotFoundError, RequiredFieldError
-from management.role_binding.model import RoleBinding, RoleBindingGroup, RoleBindingPrincipal
-from management.role_binding.serializer import RoleBindingByGroupSerializer, RoleBindingFieldSelection
-from management.role_binding.service import CreateBindingRequest, RoleBindingService, API_PRINCIPAL_SOURCE
-from management.role_binding.util import parse_resource_type
-from management.tenant_mapping.model import TenantMapping
-from management.utils import FieldSelectionValidationError
 from tests.identity_request import IdentityRequest
-from tests.v2_util import bootstrap_tenant_for_v2_test
+from tests.v2_util import bootstrap_tenant_for_v2_test, get_or_create_test_permission
+
+from api.models import Tenant
 
 
 class _ReplicationTracker(InventoryReplicator):
@@ -122,6 +122,10 @@ class _ReplicationAssertionsMixin:
             f"\nExpected ({len(expected)}):\n{self._format_tuples(expected)}"
             f"\nActual ({len(actual)}):\n{self._format_tuples(actual)}",
         )
+
+
+def _patch_scope_service(scope_service: ImplicitResourceService):
+    return patch("management.role.v2_util.permission_scope_cache", PermissionScopeCache(scope_service))
 
 
 class FieldSelectionTests(TestCase):
@@ -268,10 +272,7 @@ class RoleBindingServiceTests(IdentityRequest):
         )
 
         # Create permission and role
-        self.permission = Permission.objects.create(
-            permission="app:resource:read",
-            tenant=self.tenant,
-        )
+        self.permission = get_or_create_test_permission("app:resource:read")
 
         self.role = RoleV2.objects.create(
             name="test_role",
@@ -1256,8 +1257,8 @@ class BatchCreateRoleBindingTests(IdentityRequest):
             parent=self.default_workspace,
         )
 
-        self.permission1 = Permission.objects.create(permission="app:resource:read", tenant=self.tenant)
-        self.permission2 = Permission.objects.create(permission="app:resource:write", tenant=self.tenant)
+        self.permission1 = get_or_create_test_permission("app:resource:read")
+        self.permission2 = get_or_create_test_permission("app:resource:write")
 
         self.role_service = RoleV2Service()
         self.role1 = self.role_service.create(
@@ -2150,8 +2151,8 @@ class UpdateRoleBindingsForSubjectTests(_ReplicationAssertionsMixin, IdentityReq
         )
 
         # Create permissions and roles using RoleV2Service
-        self.permission1 = Permission.objects.create(permission="app:resource:read", tenant=self.tenant)
-        self.permission2 = Permission.objects.create(permission="app:resource:write", tenant=self.tenant)
+        self.permission1 = get_or_create_test_permission("app:resource:read")
+        self.permission2 = get_or_create_test_permission("app:resource:write")
 
         self.role_service = RoleV2Service()
         self.role1 = self.role_service.create(
@@ -2635,11 +2636,11 @@ class UpdateRoleBindingsForSubjectTests(_ReplicationAssertionsMixin, IdentityReq
             root_scope_permissions=[],
         )
 
-        tenant_perm = Permission.objects.create(permission="tenant_app:res:read", tenant=self.tenant)
+        tenant_perm = get_or_create_test_permission("tenant_app:res:read")
         tenant_role = RoleV2.objects.create(name="tenant_role", description="Tenant", tenant=self.tenant)
         tenant_role.permissions.add(tenant_perm)
 
-        with patch("management.role_binding.service.default_implicit_resource_service", scope_service):
+        with _patch_scope_service(scope_service):
             with self.assertRaises(InvalidFieldError) as ctx:
                 self.service.update_role_bindings_for_subject(
                     resource_type="workspace",
@@ -2659,7 +2660,7 @@ class UpdateRoleBindingsForSubjectTests(_ReplicationAssertionsMixin, IdentityReq
             root_scope_permissions=["root_app:*:*"],
         )
 
-        with patch("management.role_binding.service.default_implicit_resource_service", scope_service):
+        with _patch_scope_service(scope_service):
             with self.assertRaises(InvalidFieldError) as ctx:
                 self.service.update_role_bindings_for_subject(
                     resource_type="workspace",
@@ -2679,7 +2680,7 @@ class UpdateRoleBindingsForSubjectTests(_ReplicationAssertionsMixin, IdentityReq
             root_scope_permissions=[],
         )
 
-        with patch("management.role_binding.service.default_implicit_resource_service", scope_service):
+        with _patch_scope_service(scope_service):
             with self.assertRaises(InvalidFieldError) as ctx:
                 self.service.update_role_bindings_for_subject(
                     resource_type="tenant",
@@ -2699,11 +2700,11 @@ class UpdateRoleBindingsForSubjectTests(_ReplicationAssertionsMixin, IdentityReq
             root_scope_permissions=["root_app:*:*"],
         )
 
-        root_perm = Permission.objects.create(permission="root_app:res:read", tenant=self.tenant)
+        root_perm = get_or_create_test_permission("root_app:res:read")
         root_role = RoleV2.objects.create(name="root_role", description="Root", tenant=self.tenant)
         root_role.permissions.add(root_perm)
 
-        with patch("management.role_binding.service.default_implicit_resource_service", scope_service):
+        with _patch_scope_service(scope_service):
             result = self.service.update_role_bindings_for_subject(
                 resource_type="workspace",
                 resource_id=str(self.root_workspace.id),
@@ -2724,16 +2725,13 @@ class UpdateRoleBindingsForSubjectTests(_ReplicationAssertionsMixin, IdentityReq
         )
         scope_cache = PermissionScopeCache(scope_service)
 
-        explicit_perm = Permission.objects.create(permission="rbac:role_binding:read", tenant=self.tenant)
+        explicit_perm = get_or_create_test_permission("rbac:role_binding:read")
         explicit_role = RoleV2.objects.create(
             name="explicit_default", description="Explicit DEFAULT", tenant=self.tenant
         )
         explicit_role.permissions.add(explicit_perm)
 
-        with (
-            patch("management.role_binding.service.default_implicit_resource_service", scope_service),
-            patch("management.role_binding.service.permission_scope_cache", scope_cache),
-        ):
+        with _patch_scope_service(scope_service):
             with self.assertRaises(InvalidFieldError) as ctx:
                 self.service.update_role_bindings_for_subject(
                     resource_type="workspace",
@@ -2757,10 +2755,7 @@ class UpdateRoleBindingsForSubjectTests(_ReplicationAssertionsMixin, IdentityReq
 
         permissionless_role = RoleV2.objects.create(name="no_perms", description="No permissions", tenant=self.tenant)
 
-        with (
-            patch("management.role_binding.service.default_implicit_resource_service", scope_service),
-            patch("management.role_binding.service.permission_scope_cache", scope_cache),
-        ):
+        with _patch_scope_service(scope_service):
             with self.assertRaises(InvalidFieldError) as ctx:
                 self.service.update_role_bindings_for_subject(
                     resource_type="workspace",
@@ -2783,17 +2778,14 @@ class UpdateRoleBindingsForSubjectTests(_ReplicationAssertionsMixin, IdentityReq
         )
         scope_cache = PermissionScopeCache(scope_service)
 
-        explicit_perm = Permission.objects.create(permission="explicit_app:resource:read", tenant=self.tenant)
-        granular_perm = Permission.objects.create(permission="other_app:resource:read", tenant=self.tenant)
+        explicit_perm = get_or_create_test_permission("explicit_app:resource:read")
+        granular_perm = get_or_create_test_permission("other_app:resource:read")
         mixed_role = RoleV2.objects.create(
             name="mixed_role", description="Both explicit-DEFAULT and workspace-granular", tenant=self.tenant
         )
         mixed_role.permissions.add(explicit_perm, granular_perm)
 
-        with (
-            patch("management.role_binding.service.default_implicit_resource_service", scope_service),
-            patch("management.role_binding.service.permission_scope_cache", scope_cache),
-        ):
+        with _patch_scope_service(scope_service):
             with self.assertRaises(InvalidFieldError) as ctx:
                 self.service.update_role_bindings_for_subject(
                     resource_type="workspace",
@@ -2816,14 +2808,11 @@ class UpdateRoleBindingsForSubjectTests(_ReplicationAssertionsMixin, IdentityReq
         )
         scope_cache = PermissionScopeCache(scope_service)
 
-        granular_perm = Permission.objects.create(permission="other_app:resource:read", tenant=self.tenant)
+        granular_perm = get_or_create_test_permission("other_app:resource:read")
         granular_role = RoleV2.objects.create(name="ws_granular", description="Workspace-granular", tenant=self.tenant)
         granular_role.permissions.add(granular_perm)
 
-        with (
-            patch("management.role_binding.service.default_implicit_resource_service", scope_service),
-            patch("management.role_binding.service.permission_scope_cache", scope_cache),
-        ):
+        with _patch_scope_service(scope_service):
             result = self.service.update_role_bindings_for_subject(
                 resource_type="workspace",
                 resource_id=str(self.workspace.id),
@@ -2844,16 +2833,13 @@ class UpdateRoleBindingsForSubjectTests(_ReplicationAssertionsMixin, IdentityReq
         )
         scope_cache = PermissionScopeCache(scope_service)
 
-        explicit_perm = Permission.objects.create(permission="explicit_app:resource:read", tenant=self.tenant)
+        explicit_perm = get_or_create_test_permission("explicit_app:resource:read")
         explicit_role = RoleV2.objects.create(
             name="explicit_default", description="Explicit DEFAULT", tenant=self.tenant
         )
         explicit_role.permissions.add(explicit_perm)
 
-        with (
-            patch("management.role_binding.service.default_implicit_resource_service", scope_service),
-            patch("management.role_binding.service.permission_scope_cache", scope_cache),
-        ):
+        with _patch_scope_service(scope_service):
             result = self.service.update_role_bindings_for_subject(
                 resource_type="workspace",
                 resource_id=str(self.default_workspace.id),
@@ -2863,31 +2849,27 @@ class UpdateRoleBindingsForSubjectTests(_ReplicationAssertionsMixin, IdentityReq
             )
         self.assertEqual({r.uuid for r in result.roles}, {explicit_role.uuid})
 
-    def _all_scope_service_and_cache(self):
+    def _all_scope_service(self):
         """Return (scope_service, scope_cache) configured with only an ALL-scoped permission."""
-        scope_service = ImplicitResourceService(
+        return ImplicitResourceService(
             tenant_scope_permissions=[],
             root_scope_permissions=[],
             all_scope_permissions=["all_app:*:*"],
         )
-        return scope_service, PermissionScopeCache(scope_service)
 
     def _create_all_scope_role(self, name="all_scope_role"):
         """Create and return a role with a single ALL-scoped permission."""
-        all_perm = Permission.objects.create(permission="all_app:resource:read", tenant=self.tenant)
+        all_perm = get_or_create_test_permission("all_app:resource:read")
         role = RoleV2.objects.create(name=name, description="Scope-agnostic", tenant=self.tenant)
         role.permissions.add(all_perm)
         return role
 
     def test_update_allows_all_scope_only_role_on_standard_workspace(self):
         """Binding a role with only Scope.ALL permissions to a standard workspace should succeed."""
-        scope_service, scope_cache = self._all_scope_service_and_cache()
+        scope_service = self._all_scope_service()
         all_role = self._create_all_scope_role()
 
-        with (
-            patch("management.role_binding.service.default_implicit_resource_service", scope_service),
-            patch("management.role_binding.service.permission_scope_cache", scope_cache),
-        ):
+        with _patch_scope_service(scope_service):
             result = self.service.update_role_bindings_for_subject(
                 resource_type="workspace",
                 resource_id=str(self.workspace.id),
@@ -2906,10 +2888,10 @@ class UpdateRoleBindingsForSubjectTests(_ReplicationAssertionsMixin, IdentityReq
 
     def test_update_allows_all_scope_only_role_on_root_workspace(self):
         """Binding a role with only Scope.ALL permissions to the root workspace should succeed."""
-        scope_service, _ = self._all_scope_service_and_cache()
+        scope_service = self._all_scope_service()
         all_role = self._create_all_scope_role()
 
-        with patch("management.role_binding.service.default_implicit_resource_service", scope_service):
+        with _patch_scope_service(scope_service):
             result = self.service.update_role_bindings_for_subject(
                 resource_type="workspace",
                 resource_id=str(self.root_workspace.id),
@@ -2928,10 +2910,10 @@ class UpdateRoleBindingsForSubjectTests(_ReplicationAssertionsMixin, IdentityReq
 
     def test_update_allows_all_scope_only_role_on_tenant(self):
         """Binding a role with only Scope.ALL permissions to the tenant should succeed."""
-        scope_service, _ = self._all_scope_service_and_cache()
+        scope_service = self._all_scope_service()
         all_role = self._create_all_scope_role()
 
-        with patch("management.role_binding.service.default_implicit_resource_service", scope_service):
+        with _patch_scope_service(scope_service):
             result = self.service.update_role_bindings_for_subject(
                 resource_type="tenant",
                 resource_id=self.tenant.tenant_resource_id(),
@@ -2950,14 +2932,11 @@ class UpdateRoleBindingsForSubjectTests(_ReplicationAssertionsMixin, IdentityReq
 
     def test_update_rejects_permissionless_role_still_validated(self):
         """A permissionless role (empty permissions) is not treated as all-scope-only and is still validated."""
-        scope_service, scope_cache = self._all_scope_service_and_cache()
+        scope_service = self._all_scope_service()
 
         permissionless_role = RoleV2.objects.create(name="no_perms", description="No permissions", tenant=self.tenant)
 
-        with (
-            patch("management.role_binding.service.default_implicit_resource_service", scope_service),
-            patch("management.role_binding.service.permission_scope_cache", scope_cache),
-        ):
+        with _patch_scope_service(scope_service):
             with self.assertRaises(InvalidFieldError) as ctx:
                 self.service.update_role_bindings_for_subject(
                     resource_type="workspace",
@@ -3434,7 +3413,7 @@ class UpdateRoleBindingsDefaultGroupCustomizationTests(IdentityRequest):
             parent=self.default_workspace,
         )
 
-        Permission.objects.create(permission="app:resource:read", tenant=self.tenant)
+        get_or_create_test_permission("app:resource:read")
         role_service = RoleV2Service()
         self.role1 = role_service.create(
             name="role1",
@@ -3564,8 +3543,8 @@ class PrepareToDeleteGroupV2Tests(_ReplicationAssertionsMixin, IdentityRequest):
             parent=self.default_workspace,
         )
 
-        Permission.objects.create(permission="app:resource:read", tenant=self.tenant)
-        Permission.objects.create(permission="app:resource:write", tenant=self.tenant)
+        get_or_create_test_permission("app:resource:read")
+        get_or_create_test_permission("app:resource:write")
         role_service = RoleV2Service()
         self.role1 = role_service.create(
             name="role1",

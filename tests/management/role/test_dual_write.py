@@ -25,21 +25,25 @@ from django.db.models import Q
 from django.test import TestCase, override_settings
 from django.utils import timezone
 from management.group.definer import seed_group, set_system_flag_before_update
-from management.group.model import Group
-from management.group.platform import GlobalPolicyIdService
 from management.group.inventory_api_dual_write_group_handler import (
     InventoryApiDualWriteGroupHandler,
 )
-from management.models import Workspace
-from management.permission.model import Permission
-from management.permission.scope_service import Scope
-from management.policy.model import Policy
-from management.principal.model import Principal
-from management.inventory_replicator.noop_replicator import NoopReplicator
+from management.group.model import Group
+from management.group.platform import GlobalPolicyIdService
 from management.inventory_replicator.inventory_replicator import (
     DualWriteException,
     InventoryReplicator,
     ReplicationEventType,
+)
+from management.inventory_replicator.noop_replicator import NoopReplicator
+from management.models import Workspace
+from management.permission.model import Permission
+from management.permission.scope_service import Scope, permission_scope_cache
+from management.policy.model import Policy
+from management.principal.model import Principal
+from management.role.inventory_api_dual_write_handler import (
+    InventoryApiDualWriteHandler,
+    SeedingInventoryApiDualWriteHandler,
 )
 from management.role.model import (
     Access,
@@ -49,10 +53,6 @@ from management.role.model import (
     SourceKey,
 )
 from management.role.platform import platform_v2_role_uuid_for
-from management.role.inventory_api_dual_write_handler import (
-    InventoryApiDualWriteHandler,
-    SeedingInventoryApiDualWriteHandler,
-)
 from management.role.v2_model import CustomRoleV2, RoleV2, SeededRoleV2
 from management.role_binding.model import RoleBinding, RoleBindingPrincipal
 from management.role_binding.service import RoleBindingService
@@ -76,12 +76,17 @@ from migration_tool.models import V2boundresource
 from migration_tool.utils import create_relationship
 from tests.logging_util import enable_logging
 from tests.util import assert_v1_v2_locally_consistent, assert_v1_v2_tuples_fully_consistent
-from tests.v2_util import bootstrap_tenant_for_v2_test, seed_v2_role_from_v1
+from tests.v2_util import (
+    bootstrap_tenant_for_v2_test,
+    get_or_create_test_permission,
+    override_scopes,
+    seed_v2_role_from_v1,
+)
 
-from api.cross_access.model import CrossAccountRequest
 from api.cross_access.inventory_api_dual_write_cross_access_handler import (
     InventoryApiDualWriteCrossAccessHandler,
 )
+from api.cross_access.model import CrossAccountRequest
 from api.cross_access.util import create_cross_principal
 from api.models import Tenant, User
 
@@ -121,6 +126,12 @@ class DualWriteTestCase(TestCase):
         self.ws_1_id = str(ws_1.id)
         self.ws_2_id = str(ws_2.id)
         self.ws_3_id = str(ws_3.id)
+
+        permission_scope_cache.invalidate()
+
+    def tearDown(self):
+        permission_scope_cache.invalidate()
+        super().tearDown()
 
     def switch_to_new_tenant(self, name: str, org_id: str) -> Tenant:
         """Switch to a new tenant with the given name and org_id."""
@@ -606,7 +617,7 @@ class DualWriteTestCase(TestCase):
         self.assertCountEqual(entries, actual)
 
 
-@override_settings(ROOT_SCOPE_PERMISSIONS="root:*:*", TENANT_SCOPE_PERMISSIONS="tenant:*:*")
+@override_scopes(root="root:*:*", tenant="tenant:*:*")
 class DualWriteGroupTestCase(DualWriteTestCase):
     """Test dual write logic for group modifications."""
 
@@ -974,12 +985,12 @@ class DualWriteGroupTestCase(DualWriteTestCase):
 
         def make_platform_default_group() -> Group:
             # Assume that the custom default group was created while the role had root scope.
-            with override_settings(ROOT_SCOPE_PERMISSIONS="app:*:*", TENANT_SCOPE_PERMISSIONS=""):
+            with override_scopes(root="app:*:*", tenant=""):
                 seed_group()
                 return self.given_custom_default_group()
 
         def make_ordinary_group() -> Group:
-            with override_settings(ROOT_SCOPE_PERMISSIONS="app:*:*", TENANT_SCOPE_PERMISSIONS=""):
+            with override_scopes(root="app:*:*", tenant=""):
                 group, _ = self.given_group(name="a group")
                 self.given_roles_assigned_to_group(group, [platform_role])
 
@@ -1007,7 +1018,7 @@ class DualWriteGroupTestCase(DualWriteTestCase):
                 self.expect_binding_absent(tenant, v2_role_id=role_id, group_id=group_id)
 
                 # Remove the role while it has tenant scope.
-                with override_settings(ROOT_SCOPE_PERMISSIONS="", TENANT_SCOPE_PERMISSIONS="app:*:*"):
+                with override_scopes(root="", tenant="app:*:*"):
                     self.given_roles_unassigned_from_group(group, [platform_role])
 
                 # The root workspace binding should have been removed, and no other bindings should have been created.
@@ -1571,16 +1582,15 @@ class DualWriteSystemRolesTestCase(DualWriteTestCase):
         replicated = [relation_tuple for event in events for relation_tuple in event.remove]
         self.assertCountEqual(replicated, [*role_relations, *binding_relations])
 
+    @override_settings(
+        SYSTEM_DEFAULT_TENANT_ROLE_UUID="3c9e6f1a-8b2d-4e5c-9a7f-1d3b5c8e2a4f",
+        SYSTEM_DEFAULT_ROOT_WORKSPACE_ROLE_UUID="5e8a2c4f-9d1b-4c7e-8f3a-6d2b9c1e5a7f",
+    )
     def test_updating_platform_role_scope_transitions(self):
         """Test platform role scope transitions: ROOT->TENANT, DEFAULT->TENANT, and DEFAULT->ROOT."""
 
         # Subtest 1: ROOT to TENANT transition
-        with override_settings(
-            ROOT_SCOPE_PERMISSIONS="inventory:*:*",
-            TENANT_SCOPE_PERMISSIONS="app1:*:*",
-            SYSTEM_DEFAULT_TENANT_ROLE_UUID="3c9e6f1a-8b2d-4e5c-9a7f-1d3b5c8e2a4f",
-            SYSTEM_DEFAULT_ROOT_WORKSPACE_ROLE_UUID="5e8a2c4f-9d1b-4c7e-8f3a-6d2b9c1e5a7f",
-        ):
+        with override_scopes(root="inventory:*:*", tenant="app1:*:*"):
             with self.subTest(transition="ROOT to TENANT"):
                 platform_tenant_uuid = settings.SYSTEM_DEFAULT_TENANT_ROLE_UUID
                 platform_root_uuid = settings.SYSTEM_DEFAULT_ROOT_WORKSPACE_ROLE_UUID
@@ -1634,10 +1644,7 @@ class DualWriteSystemRolesTestCase(DualWriteTestCase):
                 self.assertEqual(len(deleted_tuples), 0)
 
         # Subtest 2: DEFAULT to TENANT transition
-        with override_settings(
-            TENANT_SCOPE_PERMISSIONS="app1:*:*",
-            SYSTEM_DEFAULT_TENANT_ROLE_UUID="3c9e6f1a-8b2d-4e5c-9a7f-1d3b5c8e2a4f",
-        ):
+        with override_scopes(tenant="app1:*:*"):
             with self.subTest(transition="DEFAULT to TENANT"):
                 platform_default_group, _ = seed_group()
                 platform_default_uuid = str(platform_default_group.policies.get().uuid)
@@ -1689,10 +1696,7 @@ class DualWriteSystemRolesTestCase(DualWriteTestCase):
                 self.assertEqual(len(deleted_tuples), 0)
 
         # Subtest 3: DEFAULT to ROOT transition
-        with override_settings(
-            ROOT_SCOPE_PERMISSIONS="inventory:*:*",
-            SYSTEM_DEFAULT_ROOT_WORKSPACE_ROLE_UUID="5e8a2c4f-9d1b-4c7e-8f3a-6d2b9c1e5a7f",
-        ):
+        with override_scopes(root="inventory:*:*"):
             with self.subTest(transition="DEFAULT to ROOT"):
                 platform_default_group, _ = seed_group()
                 platform_default_uuid = str(platform_default_group.policies.get().uuid)
@@ -1743,16 +1747,15 @@ class DualWriteSystemRolesTestCase(DualWriteTestCase):
                 )
                 self.assertEqual(len(deleted_tuples), 0)
 
+    @override_settings(
+        SYSTEM_ADMIN_TENANT_ROLE_UUID="a7f3c8b2-1d4e-4f9a-8c6d-2b5e7a9f1c3d",
+        SYSTEM_ADMIN_ROOT_WORKSPACE_ROLE_UUID="9b4c7e1f-3a5d-4f8c-9e2a-7c1d5b8f3a6e",
+    )
     def test_updating_admin_role_scope_transitions(self):
         """Test admin role scope transitions: ROOT->TENANT, DEFAULT->TENANT, and DEFAULT->ROOT."""
 
         # Subtest 1: ROOT to TENANT transition
-        with override_settings(
-            ROOT_SCOPE_PERMISSIONS="inventory:*:*",
-            TENANT_SCOPE_PERMISSIONS="app1:*:*",
-            SYSTEM_ADMIN_TENANT_ROLE_UUID="a7f3c8b2-1d4e-4f9a-8c6d-2b5e7a9f1c3d",
-            SYSTEM_ADMIN_ROOT_WORKSPACE_ROLE_UUID="9b4c7e1f-3a5d-4f8c-9e2a-7c1d5b8f3a6e",
-        ):
+        with override_scopes(root="inventory:*:*", tenant="app1:*:*"):
             with self.subTest(transition="ROOT to TENANT"):
                 admin_root_uuid = settings.SYSTEM_ADMIN_ROOT_WORKSPACE_ROLE_UUID
                 admin_tenant_uuid = settings.SYSTEM_ADMIN_TENANT_ROLE_UUID
@@ -1805,10 +1808,7 @@ class DualWriteSystemRolesTestCase(DualWriteTestCase):
                 self.assertEqual(len(deleted_tuples), 0)
 
         # Subtest 2: DEFAULT to TENANT transition
-        with override_settings(
-            TENANT_SCOPE_PERMISSIONS="app1:*:*",
-            SYSTEM_ADMIN_TENANT_ROLE_UUID="a7f3c8b2-1d4e-4f9a-8c6d-2b5e7a9f1c3d",
-        ):
+        with override_scopes(tenant="app1:*:*"):
             with self.subTest(transition="DEFAULT to TENANT"):
                 _, admin_default_group = seed_group()
                 admin_default_uuid = str(admin_default_group.policies.get().uuid)
@@ -1860,10 +1860,7 @@ class DualWriteSystemRolesTestCase(DualWriteTestCase):
                 self.assertEqual(len(deleted_tuples), 0)
 
         # Subtest 3: DEFAULT to ROOT transition
-        with override_settings(
-            ROOT_SCOPE_PERMISSIONS="inventory:*:*",
-            SYSTEM_ADMIN_ROOT_WORKSPACE_ROLE_UUID="9b4c7e1f-3a5d-4f8c-9e2a-7c1d5b8f3a6e",
-        ):
+        with override_scopes(root="inventory:*:*"):
             with self.subTest(transition="DEFAULT to ROOT"):
                 _, admin_default_group = seed_group()
                 admin_default_uuid = str(admin_default_group.policies.get().uuid)
@@ -1914,15 +1911,17 @@ class DualWriteSystemRolesTestCase(DualWriteTestCase):
                 )
                 self.assertEqual(len(deleted_tuples), 0)
 
+    @override_settings(
+        SYSTEM_DEFAULT_ROOT_WORKSPACE_ROLE_UUID="5e8a2c4f-9d1b-4c7e-8f3a-6d2b9c1e5a7f",
+        SYSTEM_ADMIN_ROOT_WORKSPACE_ROLE_UUID="9b4c7e1f-3a5d-4f8c-9e2a-7c1d5b8f3a6e",
+        SYSTEM_DEFAULT_TENANT_ROLE_UUID="3c9e6f1a-8b2d-4e5c-9a7f-1d3b5c8e2a4f",
+        SYSTEM_ADMIN_TENANT_ROLE_UUID="a7f3c8b2-1d4e-4f9a-8c6d-2b5e7a9f1c3d",
+    )
     def test_dual_platform_admin_role_operations(self):
         """Test operations on roles with both platform_default=True and admin_default=True."""
 
         # Subtest 1: DEFAULT to ROOT transition for dual role
-        with override_settings(
-            ROOT_SCOPE_PERMISSIONS="inventory:*:*",
-            SYSTEM_DEFAULT_ROOT_WORKSPACE_ROLE_UUID="5e8a2c4f-9d1b-4c7e-8f3a-6d2b9c1e5a7f",
-            SYSTEM_ADMIN_ROOT_WORKSPACE_ROLE_UUID="9b4c7e1f-3a5d-4f8c-9e2a-7c1d5b8f3a6e",
-        ):
+        with override_scopes(root="inventory:*:*"):
             with self.subTest(operation="DEFAULT to ROOT"):
                 platform_root_uuid = settings.SYSTEM_DEFAULT_ROOT_WORKSPACE_ROLE_UUID
                 admin_root_uuid = settings.SYSTEM_ADMIN_ROOT_WORKSPACE_ROLE_UUID
@@ -1975,11 +1974,7 @@ class DualWriteSystemRolesTestCase(DualWriteTestCase):
                 self.assertEqual(len(admin_updated_tuples), 1)
 
         # Subtest 2: DEFAULT to TENANT transition for dual role
-        with override_settings(
-            TENANT_SCOPE_PERMISSIONS="app1:*:*",
-            SYSTEM_ADMIN_TENANT_ROLE_UUID="a7f3c8b2-1d4e-4f9a-8c6d-2b5e7a9f1c3d",
-            SYSTEM_DEFAULT_TENANT_ROLE_UUID="3c9e6f1a-8b2d-4e5c-9a7f-1d3b5c8e2a4f",
-        ):
+        with override_scopes(tenant="app1:*:*"):
             with self.subTest(operation="DEFAULT to TENANT"):
                 platform_tenant_uuid = settings.SYSTEM_DEFAULT_TENANT_ROLE_UUID
                 admin_tenant_uuid = settings.SYSTEM_ADMIN_TENANT_ROLE_UUID
@@ -2032,11 +2027,7 @@ class DualWriteSystemRolesTestCase(DualWriteTestCase):
                 self.assertEqual(len(admin_updated_tuples), 1)
 
         # Subtest 3: Role deletion removes both relationships
-        with override_settings(
-            TENANT_SCOPE_PERMISSIONS="app1:*:*",
-            SYSTEM_ADMIN_TENANT_ROLE_UUID="a7f3c8b2-1d4e-4f9a-8c6d-2b5e7a9f1c3d",
-            SYSTEM_DEFAULT_TENANT_ROLE_UUID="3c9e6f1a-8b2d-4e5c-9a7f-1d3b5c8e2a4f",
-        ):
+        with override_scopes(tenant="app1:*:*"):
             with self.subTest(operation="DELETE removes relationships"):
                 platform_tenant_uuid = settings.SYSTEM_DEFAULT_TENANT_ROLE_UUID
                 admin_tenant_uuid = settings.SYSTEM_ADMIN_TENANT_ROLE_UUID
@@ -2084,13 +2075,12 @@ class DualWriteSystemRolesTestCase(DualWriteTestCase):
                 self.assertEqual(len(admin_updated_tuples), 0)
 
     @override_settings(
-        ROOT_SCOPE_PERMISSIONS="inventory:*:*",
-        TENANT_SCOPE_PERMISSIONS="app1:*:*",
         SYSTEM_ADMIN_TENANT_ROLE_UUID="a7f3c8b2-1d4e-4f9a-8c6d-2b5e7a9f1c3d",
         SYSTEM_DEFAULT_TENANT_ROLE_UUID="3c9e6f1a-8b2d-4e5c-9a7f-1d3b5c8e2a4f",
         SYSTEM_DEFAULT_ROOT_WORKSPACE_ROLE_UUID="5e8a2c4f-9d1b-4c7e-8f3a-6d2b9c1e5a7f",
         SYSTEM_ADMIN_ROOT_WORKSPACE_ROLE_UUID="9b4c7e1f-3a5d-4f8c-9e2a-7c1d5b8f3a6e",
     )
+    @override_scopes(root="inventory:*:*", tenant="app1:*:*")
     def test_system_role_incorrect_scope_removal(self):
         """Test that when a role has incorrect parent relationships (e.g., ROOT scope bound to TENANT parent), those incorrect relationships are removed."""
         platform_tenant_uuid = settings.SYSTEM_DEFAULT_TENANT_ROLE_UUID
@@ -2177,11 +2167,10 @@ class DualWriteSystemRolesTestCase(DualWriteTestCase):
         self.assertEqual(len(admin_root_tuples_after), 0)
 
     @override_settings(
-        ROOT_SCOPE_PERMISSIONS="inventory:*:*,app1:*:*",
-        TENANT_SCOPE_PERMISSIONS="catalog:*:*",
         SYSTEM_DEFAULT_TENANT_ROLE_UUID="3c9e6f1a-8b2d-4e5c-9a7f-1d3b5c8e2a4f",
         SYSTEM_DEFAULT_ROOT_WORKSPACE_ROLE_UUID="5e8a2c4f-9d1b-4c7e-8f3a-6d2b9c1e5a7f",
     )
+    @override_scopes(root="inventory:*:*,app1:*:*", tenant="catalog:*:*")
     def test_updating_platform_role_scope_changes_due_to_settings_change(self):
         """Test that updating a platform default role's parent relationship when scope changes due to settings change, not permission change."""
         platform_default_group, admin_default_group = seed_group()
@@ -2196,7 +2185,7 @@ class DualWriteSystemRolesTestCase(DualWriteTestCase):
             platform_default=True,
         )
 
-        # Initially, parent should be the platform root role since app1:*:* is in ROOT_SCOPE_PERMISSIONS
+        # Initially, parent should be the platform root role since app1:*:* is in the root scope.
         initial_tuples = self.tuples.find_tuples(
             all_of(
                 resource("rbac", "role", platform_root_uuid),
@@ -2206,11 +2195,10 @@ class DualWriteSystemRolesTestCase(DualWriteTestCase):
         )
         self.assertEqual(len(initial_tuples), 1)
 
-        # Now simulate settings change where ROOT_SCOPE_PERMISSIONS no longer includes app1:*:*
-        # We override settings to remove app1:*:* from ROOT_SCOPE_PERMISSIONS
-        with override_settings(
-            ROOT_SCOPE_PERMISSIONS="inventory:*:*",  # app1:*:* removed
-            TENANT_SCOPE_PERMISSIONS="catalog:*:*",  # app1:*:* not here either, so it falls back to DEFAULT
+        # Now simulate a change such that app1:*:* is no longer in the root scope.
+        with override_scopes(
+            root="inventory:*:*",  # app1:*:* removed
+            tenant="catalog:*:*",  # app1:*:* not here either, so it falls back to DEFAULT
         ):
             # Prepare for update (but permissions stay the same, only settings changed)
             dual_write_handler = SeedingInventoryApiDualWriteHandler(
@@ -2629,7 +2617,7 @@ class DualWriteCustomRolesTestCase(DualWriteTestCase):
         self._expect_v2_consistent()
 
     def test_change_role_scope(self):
-        with self.settings(ROOT_SCOPE_PERMISSIONS="", TENANT_SCOPE_PERMISSIONS=""):
+        with override_scopes.all_default():
             role = self.given_v1_role(name="test role", default=["app:resource:verb"])
 
         group, _ = self.given_group("a group")
@@ -2644,7 +2632,7 @@ class DualWriteCustomRolesTestCase(DualWriteTestCase):
         tenant = self.tenant_resource()
 
         # Scope at the time of assignment should not matter.
-        with self.settings(ROOT_SCOPE_PERMISSIONS="app:*:*", TENANT_SCOPE_PERMISSIONS=""):
+        with override_scopes(root="app:*:*"):
             self.given_roles_assigned_to_group(group, [role])
             v2_role_id = get_v2_role_id()
 
@@ -2654,7 +2642,7 @@ class DualWriteCustomRolesTestCase(DualWriteTestCase):
         self._expect_v2_consistent()
 
         # Put the existing permission into root scope, then try removing it.
-        with self.settings(ROOT_SCOPE_PERMISSIONS="app:*:*", TENANT_SCOPE_PERMISSIONS=""):
+        with override_scopes(root="app:*:*"):
             self.given_update_to_v1_role(role, default=[])
 
         # At this point, we expect no role bindings to exist (and thus there is no V2 role ID to check).
@@ -2665,7 +2653,7 @@ class DualWriteCustomRolesTestCase(DualWriteTestCase):
         self._expect_v2_consistent()
 
         # Re-adding the permission (but now in root scope) should bind the role in the root workspace.
-        with self.settings(ROOT_SCOPE_PERMISSIONS="app:*:*", TENANT_SCOPE_PERMISSIONS=""):
+        with override_scopes(root="app:*:*"):
             self.given_update_to_v1_role(role, default=["app:resource:verb"])
             v2_role_id = get_v2_role_id()
 
@@ -2675,7 +2663,7 @@ class DualWriteCustomRolesTestCase(DualWriteTestCase):
         self._expect_v2_consistent()
 
         # Adding a new permission in tenant scope should split the role: tenant + root bindings.
-        with self.settings(ROOT_SCOPE_PERMISSIONS="app:*:*", TENANT_SCOPE_PERMISSIONS="other_app:*:*"):
+        with override_scopes(root="app:*:*", tenant="other_app:*:*"):
             self.given_update_to_v1_role(role, default=["app:resource:verb", "other_app:resource:verb"])
 
         # With the split, we now have two V2 roles (one per scope group).
@@ -2714,7 +2702,7 @@ class DualWriteCustomRolesTestCase(DualWriteTestCase):
         specific_ws_id = str(specific_workspace.id)
 
         # Create role with mixed permissions
-        with self.settings(ROOT_SCOPE_PERMISSIONS="advisor:*:*", TENANT_SCOPE_PERMISSIONS=""):
+        with override_scopes(root="advisor:*:*"):
             role = self.given_v1_role(
                 "mixed_resource_role",
                 default=["advisor:recommendation:read", "inventory:groups:write"],
@@ -2866,7 +2854,7 @@ class DualWriteCustomRolesTestCase(DualWriteTestCase):
         )
 
 
-@override_settings(ROOT_SCOPE_PERMISSIONS="advisor:*:*", TENANT_SCOPE_PERMISSIONS="subscriptions:*:*")
+@override_scopes(root="advisor:*:*,mixed:root:*", tenant="subscriptions:*:*,mixed:*:*")
 class DualWriteMixedScopeTestCase(DualWriteTestCase):
     """Test that mixed TENANT + workspace scope roles create per-scope bindings."""
 
@@ -2937,6 +2925,16 @@ class DualWriteMixedScopeTestCase(DualWriteTestCase):
         self.assertEqual(mappings.count(), 1)
         self.assertEqual(mappings.first().resource_type_name, "tenant")
 
+    def test_custom_role_mixed_wildcard(self):
+        role = self.given_v1_role("mixed", default=["mixed:*:*"])
+        mappings = list(BindingMapping.objects.filter(role=role))
+
+        self.assertEqual(len(mappings), 2)
+        self.assertCountEqual(["workspace", "tenant"], [m.resource_type_name for m in mappings])
+
+        for mapping in mappings:
+            self.assertCountEqual(mapping.mappings["role"]["permissions"], ["mixed_all_all"])
+
     def test_system_role_mixed_scope_creates_per_scope_bindings(self):
         """A system role with mixed TENANT + workspace perms creates bindings at each scope when assigned to a group."""
         seed_group()
@@ -2966,11 +2964,7 @@ class DualWriteMixedScopeTestCase(DualWriteTestCase):
             self.assertIn(group_uuid, m.mappings.get("groups", []))
 
 
-@override_settings(
-    ROOT_SCOPE_PERMISSIONS="advisor:*:*",
-    TENANT_SCOPE_PERMISSIONS="subscriptions:*:*",
-    ALL_SCOPE_PERMISSIONS="agnostic:*:*",
-)
+@override_scopes(root="advisor:*:*", tenant="subscriptions:*:*", all="agnostic:*:*")
 class DualWriteAllScopeTestCase(DualWriteTestCase):
     """Test that Scope.ALL (scope-agnostic) permissions resolve to a real resource, not KeyError."""
 
@@ -3187,7 +3181,7 @@ class DualWriteCrossAccountReqeustTestCase(DualWriteTestCase):
     def _do_test_scope_assignment(self):
         system_role = self.given_v1_system_role("test", permissions=["app:resource:verb"])
 
-        with self.settings(ROOT_SCOPE_PERMISSIONS="", TENANT_SCOPE_PERMISSIONS=""):
+        with override_scopes.all_default():
             car = self.given_car(self.user_id, [system_role])
 
             self._expect_user_default_count(1, system_role)
@@ -3196,7 +3190,7 @@ class DualWriteCrossAccountReqeustTestCase(DualWriteTestCase):
 
             self.given_car_expired(car)
 
-        with self.settings(ROOT_SCOPE_PERMISSIONS="app:resource:verb", TENANT_SCOPE_PERMISSIONS=""):
+        with override_scopes(root="app:resource:verb"):
             car = self.given_car(self.user_id, [system_role])
 
             self._expect_user_default_count(0, system_role)
@@ -3205,7 +3199,7 @@ class DualWriteCrossAccountReqeustTestCase(DualWriteTestCase):
 
             self.given_car_expired(car)
 
-        with self.settings(ROOT_SCOPE_PERMISSIONS="", TENANT_SCOPE_PERMISSIONS="app:resource:verb"):
+        with override_scopes(tenant="app:resource:verb"):
             car = self.given_car(self.user_id, [system_role])
 
             self._expect_user_default_count(0, system_role)
@@ -3221,7 +3215,7 @@ class DualWriteCrossAccountReqeustTestCase(DualWriteTestCase):
         ensure_v2_write_activated(self.tenant)
         self._do_test_scope_assignment()
 
-    @override_settings(ROOT_SCOPE_PERMISSIONS="inventory:*:*", TENANT_SCOPE_PERMISSIONS="rbac:*:*")
+    @override_scopes(root="inventory:*:*", tenant="rbac:*:*")
     def _do_test_binding_multiple_scopes(self):
         system_role = self.given_v1_system_role("test", permissions=["rbac:resource:verb", "inventory:resource:verb"])
         car = self.given_car(self.user_id, [system_role])
@@ -3239,7 +3233,7 @@ class DualWriteCrossAccountReqeustTestCase(DualWriteTestCase):
     def _do_test_scope_removal(self):
         system_role = self.given_v1_system_role("test", permissions=["app:resource:verb"])
 
-        with self.settings(ROOT_SCOPE_PERMISSIONS="", TENANT_SCOPE_PERMISSIONS="app:resource:verb"):
+        with override_scopes(tenant="app:resource:verb"):
             car = self.given_car(self.user_id, [system_role])
 
             self._expect_user_tenant_count(1, system_role)
@@ -3247,7 +3241,7 @@ class DualWriteCrossAccountReqeustTestCase(DualWriteTestCase):
             self._expect_user_default_count(0, system_role)
 
         # Expiring the CAR should remove the role binding even if the role's scope has changed in the interim.
-        with self.settings(ROOT_SCOPE_PERMISSIONS="", TENANT_SCOPE_PERMISSIONS=""):
+        with override_scopes.all_default():
             self.given_car_expired(car)
 
             self._expect_user_tenant_count(0, system_role)
@@ -3265,18 +3259,18 @@ class DualWriteCrossAccountReqeustTestCase(DualWriteTestCase):
         """Test that a CAR created in a V1 tenant can be expired after that tenant migrates to V2."""
         system_role = self.given_v1_system_role("test", permissions=["app:resource:verb"])
 
-        with self.settings(ROOT_SCOPE_PERMISSIONS="", TENANT_SCOPE_PERMISSIONS=""):
+        with override_scopes.all_default():
             car = self.given_car(self.user_id, [system_role])
             self._expect_user_default_count(1, system_role)
 
         ensure_v2_write_activated(self.tenant)
 
         # We deliberately test removal in a different scope in order to ensure that doesn't break.
-        with self.settings(ROOT_SCOPE_PERMISSIONS="app:resource:verb", TENANT_SCOPE_PERMISSIONS=""):
+        with override_scopes(root="app:resource:verb"):
             self.given_car_expired(car)
             self._expect_user_default_count(0, system_role)
 
-    @override_settings(ROOT_SCOPE_PERMISSIONS="", TENANT_SCOPE_PERMISSIONS="")
+    @override_scopes.all_default()
     def test_v2_existing_binding_unaffected(self):
         """Test that adding a CAR to a V2 tenant does not affect existing groups/principals on a role binding."""
         system_role = self.given_v1_system_role("test", permissions=["app:resource:verb"])
@@ -3404,7 +3398,7 @@ class RbacFixture:
 
         access_list = [
             Access(
-                permission=Permission.objects.get_or_create(permission=permission, tenant=self.public_tenant)[0],
+                permission=get_or_create_test_permission(permission, tenant=self.public_tenant),
                 role=role,
                 tenant=self.public_tenant,
             )
@@ -3437,7 +3431,7 @@ class RbacFixture:
         for permissions, attribute_filter in resource_access:
             access_list = [
                 Access(
-                    permission=Permission.objects.get_or_create(permission=permission, tenant=self.public_tenant)[0],
+                    permission=get_or_create_test_permission(permission),
                     role=role,
                     tenant=role.tenant,
                 )

@@ -20,7 +20,6 @@
 import logging
 
 from django_filters import rest_framework as filters
-from feature_flags import FEATURE_FLAGS
 from internal.integration.serializers import IntegrationRoleV2Serializer, TenantSerializer
 from internal.integration.service import annotate_integration_roles, roles_for_group
 from management.cache import TenantCache
@@ -42,15 +41,9 @@ class TenantFilter(CommonFilters):
     """Filter for tenant."""
 
     def modified_only_filter(self, queryset, field, modified_only):
-        """Filter to return only modified tenants.
-
-        The ``rbac.ocm-v2.enabled`` flag is evaluated without an org context
-        because this endpoint returns tenants across all organizations.
-        Both OCM integration endpoints share this global rollout decision;
-        the ``OCM_V2_ENABLED`` env var serves as the fallback.
-        """
+        """Filter to return only modified tenants."""
         if modified_only:
-            queryset = queryset.modified_only(use_v2=FEATURE_FLAGS.is_ocm_v2_enabled_global())
+            queryset = queryset.modified_only()
         return queryset
 
     modified_only = filters.BooleanFilter(field_name="modified_only", method="modified_only_filter")
@@ -85,9 +78,8 @@ class TenantViewSet(viewsets.GenericViewSet, mixins.ListModelMixin):
         return view(request._request, principals=principals)
 
     def roles_for_group(self, request, org_id, uuid):
-        """Select the V1 or V2 data source for the OCM roles-for-group contract."""
-        group_view = OCMGroupViewSet if FEATURE_FLAGS.is_ocm_v2_enabled_global() else GroupViewSet
-        view = group_view.as_view({"get": "roles"})
+        """Dispatch the OCM roles-for-group request to the V2-backed view."""
+        view = OCMGroupViewSet.as_view({"get": "roles"})
         return view(request._request, uuid=uuid)
 
     def roles_for_group_principal(self, request, org_id, principals, uuid):

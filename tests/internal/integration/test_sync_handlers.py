@@ -18,12 +18,13 @@
 
 from unittest import skipIf
 from unittest.mock import patch
-from rbac.settings import KAFKA_ENABLED, MOCK_KAFKA
 
 from django.test import TestCase
-
 from management.models import Access, Group, Permission, Policy, Principal, ResourceDefinition, Role
+from tests.v2_util import get_or_create_test_permission
+
 from api.models import Tenant
+from rbac.settings import KAFKA_ENABLED, MOCK_KAFKA
 
 
 @skipIf(not (KAFKA_ENABLED or MOCK_KAFKA), "Kafka is disabled.")
@@ -263,7 +264,7 @@ class ExternalSyncTest(TestCase):
 
         sync.reset_mock()
         # If Access is added
-        self.permission = Permission.objects.create(permission="foo:*:*", tenant=self.tenant)
+        self.permission = get_or_create_test_permission("foo:*:*")
         self.access_a = Access.objects.create(permission=self.permission, role=self.role_a, tenant=self.tenant)
         sync.assert_called_once_with(
             event_type="role_modified",

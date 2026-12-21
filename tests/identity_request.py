@@ -25,6 +25,7 @@ from unittest.mock import Mock
 
 from django.test import TestCase, TransactionTestCase, override_settings
 from faker import Faker
+from management.permission.scope_service import permission_scope_cache
 
 from api.common import RH_IDENTITY_HEADER
 from api.models import Tenant
@@ -61,6 +62,10 @@ class BaseIdentityRequest:
             cls.tenant.delete()
         super().tearDownClass()
 
+    def setUp(self):
+        super().setUp()
+        permission_scope_cache.invalidate()
+
     def tearDown(self):
         """Tear down each test - clear cache to ensure test isolation."""
         from management.utils import PRINCIPAL_CACHE
@@ -72,6 +77,8 @@ class BaseIdentityRequest:
         except Exception:
             # If Redis is not available or fails, just disable caching
             PRINCIPAL_CACHE.disable_caching()
+
+        permission_scope_cache.invalidate()
         super().tearDown()
 
     @classmethod

@@ -80,9 +80,8 @@ def bound_resource_resolver_from_map(
 ) -> ScopeBoundResourceResolver:
     """Return a resolver that maps scope to the set of bound resources.
 
-    ``resource_map`` must contain an entry for every scope returned by
-    ``scope_for_permission`` for permissions being migrated. Use
-    ``with_workspace_scope_inheritance`` when building from binding scopes.
+    ``resource_map`` must contain an entry for every scope returned by ``all_scopes_for_permission`` for permissions
+    being migrated. Use ``with_workspace_scope_inheritance`` when building from binding scopes.
     """
     return lambda scope: resource_map[scope]
 
@@ -247,15 +246,15 @@ def v1_role_to_v2_bindings(
                     collection=set,
                 )
         if default:
-            scope = _scope_service.scope_for_permission(permission.permission)
-            for resolved in resource_for_scope(scope):
-                if (
-                    is_ocm_role
-                    and resolved.resource_type == ("rbac", "workspace")
-                    and str(resolved.resource_id) != _default_ws_id
-                ):
-                    continue
-                add_element(perm_groupings, resolved, permission, collection=set)
+            for scope in _scope_service.all_scopes_for_permission(permission.permission):
+                for resolved in resource_for_scope(scope):
+                    if (
+                        is_ocm_role
+                        and resolved.resource_type == ("rbac", "workspace")
+                        and str(resolved.resource_id) != _default_ws_id
+                    ):
+                        continue
+                    add_element(perm_groupings, resolved, permission, collection=set)
 
     # Project permission sets to roles per set of resources
     return permission_groupings_to_v2_role_bindings(

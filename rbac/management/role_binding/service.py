@@ -41,15 +41,17 @@ from management.permission.scope_service import (
     CONCRETE_SCOPES,
     SCOPE_DISPLAY_NAME,
     Scope,
-    default_implicit_resource_service,
-    permission_scope_cache,
     resolve_workspace_scope,
     scope_for_resource,
 )
 from management.principal.model import Principal
 from management.role.platform import platform_v2_role_uuid_for
 from management.role.v2_model import PlatformRoleV2, RoleV2
-from management.role.v2_service import is_ocm_v2_role, ocm_roles_allowed_for_workspace_binding
+from management.role.v2_util import (
+    filter_v2_role_bindable_to_resource,
+    is_ocm_v2_role,
+    ocm_roles_allowed_for_workspace_binding,
+)
 from management.role_binding.model import RoleBinding, RoleBindingGroup, RoleBindingPrincipal
 from management.role_binding.util import lookup_binding_subjects
 from management.subject import Subject, SubjectType
@@ -1174,18 +1176,11 @@ class RoleBindingService:
     def _validate_role_scopes(self, roles: list[RoleV2], resource_type: str, resource_id: str) -> None:
         """Validate that each role's highest scope matches the target resource.
 
-        Uses ``ImplicitResourceService.highest_scope_for_permissions`` to compute
-        the scope from each role's permission strings.
-
-        For standard (child) workspaces, additionally rejects roles that have
-        any explicit-DEFAULT permissions or no permissions at all, since those
-        represent grants no service checks at that workspace level.
-
-        Must be called after ``_validate_resource`` which ensures the resource
-        exists. Empty *roles* is valid (means "unbind all") and skips the check.
+        Uses filter_v2_role_bindable_to_resource to determine whether the provided roles can be bound to the provided
+        resource.
 
         Raises:
-            InvalidFieldError: If any role's scope does not match the resource.
+            InvalidFieldError: If any role cannot be bound to the resource.
             NotFoundError: If the resource cannot be resolved to a scope (should
                 not happen when ``_validate_resource`` ran first).
         """
@@ -1216,24 +1211,16 @@ class RoleBindingService:
                 return
             expected = resolved
 
-        explicit_default_ids = permission_scope_cache.explicit_default_ids if is_standard_workspace else frozenset()
+        permitted_role_pks = set(
+            filter_v2_role_bindable_to_resource(
+                queryset=RoleV2.objects.filter(pk__in=[r.pk for r in roles]),
+                tenant=self.tenant,
+                resource_type=resource_type,
+                resource_id=resource_id,
+            ).values_list("pk", flat=True)
+        )
 
-        mismatched: list[str] = []
-        for role in roles:
-            perm_rows = list(role.permissions.values_list("id", "permission"))
-            perm_strings = [row[1] for row in perm_rows]
-            if default_implicit_resource_service.is_all_scope_only(perm_strings):
-                continue
-            role_scope = default_implicit_resource_service.highest_scope_for_permissions(perm_strings)
-            if role_scope != expected:
-                mismatched.append(f"{role.name} ({role.uuid})")
-            elif is_standard_workspace:
-                if not perm_rows:
-                    mismatched.append(f"{role.name} ({role.uuid})")
-                elif explicit_default_ids:
-                    perm_ids = {row[0] for row in perm_rows}
-                    if perm_ids & explicit_default_ids:
-                        mismatched.append(f"{role.name} ({role.uuid})")
+        mismatched = [f"{role.name} ({role.uuid})" for role in roles if role.pk not in permitted_role_pks]
 
         if mismatched:
             scope_label = "Standard Workspace" if is_standard_workspace else SCOPE_DISPLAY_NAME[expected]

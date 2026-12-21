@@ -51,7 +51,8 @@ target below starts PostgreSQL; start Redis separately if needed. Make targets
 that run Django read `.env`.
 
 ```bash
-pipenv install --dev     # Install dependencies
+pipenv sync --dev        # Install locked application and test dependencies
+make install-tools       # Install tox and pre-commit
 cp .env.example .env     # Configure local settings
 ```
 
@@ -358,15 +359,12 @@ To migrate V1 data to V2 relations, inspect the available options with
 
 ### Seeds
 
-Permissions, roles, and groups are seeded at startup by default. Set
-`PERMISSION_SEEDING_ENABLED`, `ROLE_SEEDING_ENABLED`, or `GROUP_SEEDING_ENABLED`
-to `False` to disable each seed. The local definitions are under
-[`rbac/management/role/definitions/`](rbac/management/role/definitions/);
-deployed default role and group configuration is maintained in
-[`rbac-config`](https://github.com/project-kessel/rbac-config).
-
-To seed manually, run `pipenv run python rbac/manage.py seeds`; use `--roles`,
-`--groups`, or `--permissions` to select seed types.
+Application startup seeding is controlled by `PERMISSION_SEEDING_ENABLED`,
+`ROLE_SEEDING_ENABLED`, and `GROUP_SEEDING_ENABLED`. Deployments can also seed
+explicitly during initialization. See the [configuration consumption and
+seeding contract](docs/configuration-consumption.md) for mounts, versioning,
+replication, and optional repair flags. For the integrated local stack, see
+[source selection](#source-selection).
 
 ### Kafka and Debezium
 
@@ -503,6 +501,7 @@ docs/             # Architecture and domain guideline docs
 - [Security guidelines](docs/security-guidelines.md) -- Authentication, authorization, and tenant isolation rules.
 - [Error handling](docs/error-handling-guidelines.md) -- Error formats, exceptions, and logging conventions.
 - [Integration guidelines](docs/integration-guidelines.md) -- Kessel, Kafka, external services, and metrics.
+- [Configuration consumption](docs/configuration-consumption.md) -- Seed inputs, startup behavior, and relationship replication.
 - [Performance guidelines](docs/performance-guidelines.md) -- Caching, query optimization, and transactions.
 - [Testing guidelines](docs/testing-guidelines.md) -- Test runner, fixtures, and mocking patterns.
 - [Pre-commit setup](docs/pre-commit-setup.md) -- Install and run repository hooks.
@@ -513,6 +512,7 @@ docs/             # Architecture and domain guideline docs
 - [Authentication guide](docs/AUTHENTICATION.md) -- Deployment authentication, configuration, and troubleshooting.
 - [Root workspace tenant backfills](docs/root-workspace-tenant-backfill.md) -- Checkpoints, safe restart, and production handoff.
 - [Kafka consumer](docs/KAFKA_CONSUMER.md) -- Consumer operation, configuration, and monitoring.
+- [Configuration consumption](docs/configuration-consumption.md) -- Seed configuration, deployment behavior, and repair options.
 - [Kafka outbound events](docs/kafka-outbound-events.md) -- Produced topics and event formats.
 - [V2 org determination](docs/v2-org-determination.md) -- How tenant state and flags affect V2 access decisions during rollout.
 - [V2 rollout operator guide](docs/V2-ROLLOUT-GUIDE.md) -- Opt-in, bootstrap, backfill, validation, and recovery boundaries.
