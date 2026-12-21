@@ -3397,9 +3397,7 @@ class DefaultBindingsAPITests(IdentityRequest):
             "resource_id": str(self.default_workspace.id),
             "exclude_sources": "indirect",
         }
-        role_uuid = platform_v2_role_uuid_for(
-            DefaultAccessType.ADMIN, Scope.DEFAULT, GlobalPolicyIdService.shared()
-        )
+        role_uuid = platform_v2_role_uuid_for(DefaultAccessType.ADMIN, Scope.DEFAULT, GlobalPolicyIdService.shared())
         deleted_role = PlatformRoleV2.objects.get(uuid=role_uuid)
         role_attrs = {
             "name": deleted_role.name,
