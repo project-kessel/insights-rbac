@@ -75,6 +75,8 @@ def _missing_grants(tenant: Tenant, mapping: TenantMapping):
 # Supply the same two relations to the page query and its ORM prefetches. This lets
 # PostgreSQL filter, expand roles, order, and paginate stored and bootstrap grants
 # together. Negative keys join the two read-only projections within this request.
+# Group entries are limited to the tenant's bindings; otherwise PostgreSQL scans every
+# tenant's entries for each binding.
 _READ_RELATIONS = """
     WITH grants AS (
         SELECT -ordinality AS id, uuid, role_id, resource_type, resource_id, group_id, created
@@ -87,6 +89,7 @@ _READ_RELATIONS = """
         SELECT id, uuid, role_id, resource_type, resource_id, %s FROM grants
     ), management_rolebindinggroup AS NOT MATERIALIZED (
         SELECT id, group_id, binding_id, created FROM management_rolebindinggroup
+        WHERE binding_id IN (SELECT id FROM management_rolebinding)
         UNION ALL
         SELECT id, group_id, id, created FROM grants
     )

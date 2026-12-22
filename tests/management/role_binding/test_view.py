@@ -3323,6 +3323,25 @@ class DefaultBindingsAPITests(IdentityRequest):
         self.assertEqual(binding.uuid, binding_id)
         self.assertEqual([entry.group_id for entry in binding.group_entries.all()], [group.pk])
 
+    def test_bootstrap_reads_only_expose_the_tenants_group_entries(self):
+        """Group entries of other tenants stay out of the rewritten query, which keeps it from scanning them."""
+        group = Group.admin_default_set().public_tenant_only().get()
+        role = PlatformRoleV2.objects.first()
+        entries = {}
+        other_tenant = self.bootstrap_service.new_bootstrapped_tenant(f"other-{uuid.uuid4().hex[:8]}").tenant
+        for tenant in (self.tenant, other_tenant):
+            binding = RoleBinding.objects.create(
+                role=role, tenant=tenant, resource_type="workspace", resource_id=str(uuid.uuid4())
+            )
+            entries[tenant] = RoleBindingGroup.objects.create(binding=binding, group=group)
+
+        with include_bootstrap_grants(self.tenant):
+            entry_ids = set(RoleBindingGroup.objects.values_list("id", flat=True))
+
+        self.assertIn(entries[self.tenant].id, entry_ids)
+        self.assertNotIn(entries[other_tenant].id, entry_ids)
+        self.assertEqual({entry_id for entry_id in entry_ids if entry_id < 0}, set(range(-6, 0)))
+
     @patch(
         "management.permissions.role_binding_access.RoleBindingKesselAccessPermission.has_permission",
         return_value=True,
