@@ -18,25 +18,30 @@
 
 import datetime
 import json
+from copy import deepcopy
 from unittest.mock import ANY, MagicMock, call, patch
+from uuid import uuid4
 
 from django.conf import settings
 from django.core.management import call_command
 from django.db import connections, transaction
-from django.test import override_settings
+from django.test import SimpleTestCase, override_settings
 from django.utils import timezone
 from kafka.errors import KafkaError, KafkaTimeoutError
+from management.group.model import Group
 from management.notifications.model import RhNotificationDelivery, RhNotificationEvent
 from management.notifications.notification_handlers import (
+    build_rh_summary,
     handle_platform_group_role_change_notification,
     handle_system_role_change_notification,
     queue_rh_notification,
     skip_rh_notifications,
 )
+from management.role.model import Role
 from management.tasks import (
+    RH_NOTIFICATIONS_ERROR_LOG_THRESHOLD,
     RH_NOTIFICATIONS_FLUSH_TIMEOUT_SECONDS,
     RH_NOTIFICATIONS_LOCK_ID,
-    RH_NOTIFICATIONS_ERROR_LOG_THRESHOLD,
     RH_NOTIFICATIONS_MAX_RETRY_DELAY_SECONDS,
     RH_NOTIFICATIONS_SETTLE_SECONDS,
     _in_rh_notifications_quiet_window,
@@ -61,12 +66,13 @@ def utc(hour, minute=0, second=0):
     return datetime.datetime(2026, 11, 4, hour, minute, second, tzinfo=datetime.timezone.utc)
 
 
-def make_role(name="role", platform_default=False):
+def make_role(name="role", platform_default=False, admin_default=False):
     """Return a stand-in system role object."""
     role = MagicMock()
     role.name = name
     role.uuid = "00000000-0000-0000-0000-000000000001"
     role.platform_default = platform_default
+    role.admin_default = admin_default
     role.system = True
     return role
 
@@ -90,7 +96,7 @@ def run_next_batch():
     send_rh_notifications_in_worker()
 
 
-@override_settings(NOTIFICATIONS_ENABLED=True, NOTIFICATIONS_RH_ENABLED=True)
+@override_settings(NOTIFICATIONS_ENABLED=True, NOTIFICATIONS_RH_ENABLED=True, NOTIFICATIONS_RH_SUMMARY_ENABLED=False)
 class RhNotificationQueueTests(IdentityRequest):
     """Test that the RH handlers save events in the caller's transaction instead of sending them."""
 
@@ -110,11 +116,21 @@ class RhNotificationQueueTests(IdentityRequest):
                         "username": "Red Hat",
                         "name": "new",
                         "uuid": "00000000-0000-0000-0000-000000000001",
+                        "rh_context": {"role": {"platform_default": False, "admin_default": False}},
                     },
                 }
             ],
         )
         self.assertIsNone(RhNotificationEvent.objects.get().delivery)
+
+    def test_queue_adds_context_only_to_the_stored_payload(self):
+        """Queueing a snapshot preserves the caller's payload."""
+        payload = {"name": "new", "uuid": str(uuid4())}
+        original = deepcopy(payload)
+        context = {"role": {"platform_default": False, "admin_default": True}}
+        queue_rh_notification("rh-new-role-available", payload, rh_context=context)
+        self.assertEqual(payload, original)
+        self.assertEqual(RhNotificationEvent.objects.get().payload, {**original, "rh_context": context})
 
     def test_event_types_are_unchanged(self):
         """The five RH event types are still produced."""
@@ -138,6 +154,28 @@ class RhNotificationQueueTests(IdentityRequest):
         )
         json.dumps(events)
 
+    def test_queue_captures_role_and_group_flags(self):
+        """Both flags are captured independently for roles and default groups, even in legacy mode."""
+        for platform_default, admin_default in ((False, False), (True, False), (False, True), (True, True)):
+            with self.subTest(platform_default=platform_default, admin_default=admin_default):
+                role = make_role(platform_default=platform_default, admin_default=admin_default)
+                group = make_role("group", platform_default=admin_default, admin_default=platform_default)
+                with collected_rh_events() as events:
+                    handle_system_role_change_notification(role, "updated")
+                    handle_platform_group_role_change_notification(group, role, "added")
+                    handle_platform_group_role_change_notification(group, role, "removed")
+                self.assertEqual(len(events), 3)
+                role_flags = {"platform_default": platform_default, "admin_default": admin_default}
+                self.assertEqual(events[0]["payload"]["rh_context"], {"role": role_flags})
+                for event in events[1:]:
+                    self.assertEqual(
+                        event["payload"]["rh_context"],
+                        {
+                            "role": role_flags,
+                            "group": {"platform_default": admin_default, "admin_default": platform_default},
+                        },
+                    )
+
     def test_rolled_back_transaction_queues_nothing(self):
         """An event rolls back with the change it reports."""
         with collected_rh_events() as events:
@@ -152,6 +190,7 @@ class RhNotificationQueueTests(IdentityRequest):
 
         self.assertEqual([e["payload"]["name"] for e in events], ["committed"])
 
+    @override_settings(NOTIFICATIONS_RH_SUMMARY_ENABLED=True)
     def test_skip_flag_queues_nothing(self):
         """skip_rh_notifications suppresses queueing."""
         skip_token = skip_rh_notifications.set(True)
@@ -163,7 +202,7 @@ class RhNotificationQueueTests(IdentityRequest):
 
         self.assertFalse(RhNotificationEvent.objects.exists())
 
-    @override_settings(NOTIFICATIONS_RH_ENABLED=False)
+    @override_settings(NOTIFICATIONS_RH_ENABLED=False, NOTIFICATIONS_RH_SUMMARY_ENABLED=True)
     def test_disabled_setting_queues_nothing(self):
         """NOTIFICATIONS_RH_ENABLED=False suppresses queueing."""
         handle_system_role_change_notification(make_role(), "created")
@@ -189,6 +228,289 @@ class RhNotificationQueueTests(IdentityRequest):
             list(RhNotificationEvent.objects.values("event_type", "payload")),
             [{"event_type": "rh-new-role-available", "payload": {"name": "a"}}],
         )
+
+
+class RhSummaryEventMixin:
+    """Construct representative queued events for summary mapping tests."""
+
+    def event(self, event_type, name="role", role_uuid=None, role_flags=(False, False), group_flags=None):
+        """Build a queued event with queue-time flags."""
+        role = {"name": name, "uuid": str(role_uuid or uuid4())}
+        flags = {"platform_default": role_flags[0], "admin_default": role_flags[1]}
+        payload = {"username": "Red Hat", **role}
+        context = {"role": flags}
+        if group_flags is not None:
+            payload.update(name="group", uuid=str(uuid4()), role=role)
+            context["group"] = {
+                "platform_default": group_flags[0],
+                "admin_default": group_flags[1],
+            }
+        payload["rh_context"] = context
+        return {"event_type": event_type, "payload": payload}
+
+    def role_item(self, event):
+        """Return the public role entry expected in a summary list."""
+        payload = event["payload"]
+        role = payload.get("role", payload)
+        return {"name": role["name"], "uuid": role["uuid"], **payload["rh_context"]["role"]}
+
+
+class RhSummaryTests(RhSummaryEventMixin, SimpleTestCase):
+    """Test snapshot mappings without any database access."""
+
+    def test_empty_summary_has_all_lists_and_false_indicators(self):
+        """Empty deliveries still have a complete payload shape."""
+        self.assertEqual(
+            build_rh_summary([]),
+            {
+                "username": "Red Hat",
+                "roles_created": [],
+                "roles_updated": [],
+                "roles_added_to_default_access": [],
+                "roles_removed_from_default_access": [],
+                "roles_added_to_default_admin_access": [],
+                "roles_removed_from_default_admin_access": [],
+                "default_access_changed": False,
+                "default_admin_access_changed": False,
+            },
+        )
+
+    def test_unknown_event_type_is_ignored(self):
+        """An unmapped event contributes no entries or flags and requires no public role lookup."""
+        updated = self.event("rh-platform-default-role-updated")
+        unknown = self.event("rh-future-event", role_flags=(True, True), group_flags=(True, True))
+        legacy_unknown = {"event_type": "rh-future-event", "payload": {"uuid": str(uuid4())}}
+
+        self.assertEqual(build_rh_summary([legacy_unknown, updated, unknown]), build_rh_summary([updated]))
+
+    def test_created_roles_override_updates_in_any_order_and_deduplicate(self):
+        """A role created anywhere is emitted only as created; lists retain first occurrence order."""
+        created = self.event("rh-new-role-available", "created", role_flags=(True, True))
+        updated = self.event("rh-platform-default-role-updated", "updated first", created["payload"]["uuid"])
+        other = self.event("rh-new-role-available", "other")
+        events = [updated, other, created, created, updated]
+        original = deepcopy(events)
+        result = build_rh_summary(events)
+        self.assertEqual(result["roles_created"], [self.role_item(other), self.role_item(created)])
+        self.assertEqual(result["roles_updated"], [])
+        self.assertFalse(result["default_access_changed"])
+        self.assertFalse(result["default_admin_access_changed"])
+        self.assertEqual(events, original)
+
+    def test_updated_flags_set_indicators_independently_of_legacy_event_names(self):
+        """Either legacy update type maps to roles_updated and queue-time flags determine indicators."""
+        for event_type in ("rh-platform-default-role-updated", "rh-non-platform-default-role-updated"):
+            for flags in ((False, False), (True, False), (False, True), (True, True)):
+                with self.subTest(event_type=event_type, flags=flags):
+                    event = self.event(event_type, role_flags=flags)
+                    other = self.event(event_type, "other")
+                    result = build_rh_summary([event, other, event])
+                    self.assertEqual(result["roles_updated"], [self.role_item(event), self.role_item(other)])
+                    self.assertEqual(result["default_access_changed"], flags[0])
+                    self.assertEqual(result["default_admin_access_changed"], flags[1])
+
+    def test_membership_flags_and_repeated_additions_and_removals(self):
+        """Groups select membership lists independently; additions and removals never cancel each other."""
+        for flags in ((False, False), (True, False), (False, True), (True, True)):
+            with self.subTest(flags=flags):
+                added = self.event("rh-new-role-added-to-default-access", "added", group_flags=flags)
+                removed = deepcopy(added)
+                removed["event_type"] = "rh-role-removed-from-default-access"
+                removed["payload"]["role"]["name"] = "removed name"
+                other = self.event("rh-new-role-added-to-default-access", "other", group_flags=flags)
+                result = build_rh_summary([added, other, removed, added, removed])
+                for section, enabled in (("default_access", flags[0]), ("default_admin_access", flags[1])):
+                    self.assertEqual(
+                        result[f"roles_added_to_{section}"],
+                        [self.role_item(added), self.role_item(other)] if enabled else [],
+                    )
+                    self.assertEqual(
+                        result[f"roles_removed_from_{section}"], [self.role_item(removed)] if enabled else []
+                    )
+                    self.assertEqual(result[f"{section}_changed"], enabled)
+                self.assertEqual(result["roles_created"], [])
+                self.assertEqual(result["roles_updated"], [])
+
+    def test_each_list_retains_its_first_role_snapshot(self):
+        """Repeated changes retain independent names and flags in each applicable list."""
+        added = self.event(
+            "rh-new-role-added-to-default-access", "added name", role_flags=(True, False), group_flags=(True, True)
+        )
+        role_uuid = added["payload"]["role"]["uuid"]
+        updated = self.event("rh-non-platform-default-role-updated", "updated name", role_uuid)
+        removed = self.event(
+            "rh-role-removed-from-default-access",
+            "removed name",
+            role_uuid,
+            role_flags=(False, True),
+            group_flags=(True, True),
+        )
+        added_again = self.event(
+            "rh-new-role-added-to-default-access",
+            "later name",
+            role_uuid,
+            role_flags=(False, True),
+            group_flags=(True, True),
+        )
+        result = build_rh_summary([added, updated, removed, added_again, removed])
+        self.assertEqual(result["roles_updated"], [self.role_item(updated)])
+        for section in ("default_access", "default_admin_access"):
+            self.assertEqual(result[f"roles_added_to_{section}"], [self.role_item(added)])
+            self.assertEqual(result[f"roles_removed_from_{section}"], [self.role_item(removed)])
+            self.assertTrue(result[f"{section}_changed"])
+        for operation in ("added_to", "removed_from"):
+            self.assertIsNot(
+                result[f"roles_{operation}_default_access"][0], result[f"roles_{operation}_default_admin_access"][0]
+            )
+
+
+class RhSummaryFallbackTests(RhSummaryEventMixin, IdentityRequest):
+    """Test public-only bulk fallback and snapshot precedence using real records."""
+
+    def test_legacy_fallback_is_bulk_public_only_and_preserves_event_identity(self):
+        """Legacy events use two public-only queries, preserve old names and ignore unavailable flags."""
+        public = Tenant.objects.get(tenant_name="public")
+        role = Role.objects.create(name="current name", tenant=public, platform_default=True, admin_default=True)
+        group = Group.objects.create(name="public group", tenant=public, platform_default=True, admin_default=True)
+        private_role = Role.objects.create(
+            name="private role", tenant=self.tenant, platform_default=True, admin_default=True
+        )
+        private_group = Group.objects.create(
+            name="private group", tenant=self.tenant, platform_default=True, admin_default=True
+        )
+        legacy = self.event("rh-platform-default-role-updated", "event name", role.uuid)
+        del legacy["payload"]["rh_context"]
+        membership = {
+            "event_type": "rh-new-role-added-to-default-access",
+            "payload": {
+                "name": "event group",
+                "uuid": str(group.uuid),
+                "role": {"name": "event role", "uuid": str(role.uuid)},
+            },
+        }
+        deleted = self.event("rh-platform-default-role-updated", "deleted")
+        del deleted["payload"]["rh_context"]
+        private = self.event("rh-platform-default-role-updated", "private", private_role.uuid)
+        del private["payload"]["rh_context"]
+        private_membership = deepcopy(membership)
+        private_group_role = Role.objects.create(name="private group's role", tenant=public)
+        private_membership["payload"]["uuid"] = str(private_group.uuid)
+        private_membership["payload"]["role"]["uuid"] = str(private_group_role.uuid)
+        missing_membership = deepcopy(membership)
+        missing_group_role = Role.objects.create(name="missing group's role", tenant=public)
+        missing_membership["payload"]["uuid"] = str(uuid4())
+        missing_membership["payload"]["role"]["uuid"] = str(missing_group_role.uuid)
+        snapshot = self.event("rh-platform-default-role-updated", "snapshot", role.uuid)
+        events = [legacy, membership, deleted, private, private_membership, missing_membership] * 20
+        original = deepcopy(events)
+        with self.assertNumQueries(2):
+            result = build_rh_summary(events)
+        self.assertEqual(
+            result["roles_updated"],
+            [
+                {"name": "event name", "uuid": str(role.uuid), "platform_default": True, "admin_default": True},
+                {
+                    "name": "deleted",
+                    "uuid": deleted["payload"]["uuid"],
+                    "platform_default": False,
+                    "admin_default": False,
+                },
+                {"name": "private", "uuid": str(private_role.uuid), "platform_default": False, "admin_default": False},
+            ],
+        )
+        expected = [{"name": "event role", "uuid": str(role.uuid), "platform_default": True, "admin_default": True}]
+        self.assertEqual(result["roles_added_to_default_access"], expected)
+        self.assertEqual(result["roles_added_to_default_admin_access"], expected)
+        self.assertEqual(events, original)
+        with self.assertNumQueries(2):
+            mixed = build_rh_summary([snapshot, membership, legacy])
+        self.assertEqual(mixed["roles_updated"], [self.role_item(snapshot)])
+        self.assertFalse(mixed["roles_updated"][0]["platform_default"])
+
+    def test_legacy_fallback_maps_all_five_event_types_and_both_default_flags(self):
+        """Compatibility lookup uses current flags for every legacy mapping, including admin-only defaults."""
+        public = Tenant.objects.get(tenant_name="public")
+        for flags in ((False, False), (True, False), (False, True), (True, True)):
+            with self.subTest(flags=flags):
+                role = Role.objects.create(
+                    name=f"legacy {flags}", tenant=public, platform_default=flags[0], admin_default=flags[1]
+                )
+                other_role = Role.objects.create(
+                    name=f"other legacy {flags}", tenant=public, platform_default=flags[0], admin_default=flags[1]
+                )
+                group = Group.objects.create(
+                    name=f"legacy group {flags}", tenant=public, platform_default=flags[0], admin_default=flags[1]
+                )
+                created = self.event("rh-new-role-available", "created", role.uuid)
+                updated = self.event("rh-platform-default-role-updated", "updated", role.uuid)
+                non_default_update = self.event(
+                    "rh-non-platform-default-role-updated", "other updated", other_role.uuid
+                )
+                added = self.event("rh-new-role-added-to-default-access", "added", role.uuid, group_flags=flags)
+                added["payload"]["uuid"] = str(group.uuid)
+                removed = deepcopy(added)
+                removed["event_type"] = "rh-role-removed-from-default-access"
+                for event in (created, updated, non_default_update, added, removed):
+                    del event["payload"]["rh_context"]
+                with self.assertNumQueries(2):
+                    result = build_rh_summary([updated, non_default_update, added, removed])
+                expected = {
+                    "name": "updated",
+                    "uuid": str(role.uuid),
+                    "platform_default": flags[0],
+                    "admin_default": flags[1],
+                }
+                self.assertEqual(
+                    result["roles_updated"],
+                    [expected, {**expected, "name": "other updated", "uuid": str(other_role.uuid)}],
+                )
+                for section, enabled in (("default_access", flags[0]), ("default_admin_access", flags[1])):
+                    self.assertEqual(
+                        result[f"roles_added_to_{section}"], [{**expected, "name": "added"}] if enabled else []
+                    )
+                    self.assertEqual(
+                        result[f"roles_removed_from_{section}"], [{**expected, "name": "added"}] if enabled else []
+                    )
+                    self.assertEqual(result[f"{section}_changed"], enabled)
+                with self.assertNumQueries(1):
+                    result = build_rh_summary([updated, created])
+                self.assertEqual(result["roles_created"], [{**expected, "name": "created"}])
+                self.assertEqual(result["roles_updated"], [])
+                self.assertFalse(result["default_access_changed"])
+                self.assertFalse(result["default_admin_access_changed"])
+
+    def test_deleted_legacy_membership_role_keeps_event_identity_and_false_flags(self):
+        """A missing legacy role still appears in membership lists selected by a surviving group."""
+        public = Tenant.objects.get(tenant_name="public")
+        group = Group.objects.create(name="surviving", tenant=public, platform_default=True, admin_default=True)
+        event = self.event("rh-role-removed-from-default-access", "deleted role", group_flags=(False, False))
+        event["payload"]["uuid"] = str(group.uuid)
+        del event["payload"]["rh_context"]
+        with self.assertNumQueries(2):
+            result = build_rh_summary([event])
+        expected = [{**event["payload"]["role"], "platform_default": False, "admin_default": False}]
+        self.assertEqual(result["roles_removed_from_default_access"], expected)
+        self.assertEqual(result["roles_removed_from_default_admin_access"], expected)
+
+    def test_snapshots_survive_later_changes_and_deleted_records(self):
+        """Summary delivery never reinterprets snapshots using current records."""
+        public = Tenant.objects.get(tenant_name="public")
+        role = Role.objects.create(name="changed", tenant=public)
+        group = Group.objects.create(name="changed group", tenant=public)
+        event = self.event(
+            "rh-new-role-added-to-default-access",
+            "old name",
+            role.uuid,
+            role_flags=(True, True),
+            group_flags=(True, True),
+        )
+        event["payload"]["uuid"] = str(group.uuid)
+        role.delete()
+        group.delete()
+        with self.assertNumQueries(0):
+            result = build_rh_summary([event])
+        self.assertEqual(result["roles_added_to_default_access"], [self.role_item(event)])
+        self.assertEqual(result["roles_added_to_default_admin_access"], [self.role_item(event)])
 
 
 class QuietWindowTests(IdentityRequest):
@@ -236,7 +558,12 @@ class QuietWindowTests(IdentityRequest):
         self.assertEqual(logger.warning.call_count, 4)
 
 
-@override_settings(NOTIFICATIONS_ENABLED=True, NOTIFICATIONS_RH_ENABLED=True, NOTIFICATIONS_RH_RATE_PER_MINUTE=6)
+@override_settings(
+    NOTIFICATIONS_ENABLED=True,
+    NOTIFICATIONS_RH_ENABLED=True,
+    NOTIFICATIONS_RH_SUMMARY_ENABLED=False,
+    NOTIFICATIONS_RH_RATE_PER_MINUTE=6,
+)
 class SendRhNotificationsTaskTests(IdentityRequest):
     """Test the beat task that sends queued events in rate-limited batches."""
 
@@ -262,6 +589,43 @@ class SendRhNotificationsTaskTests(IdentityRequest):
     def sent_org_ids(self):
         """Return the org ids notified so far, one entry per message."""
         return [c.args[2] for c in self.notify.call_args_list]
+
+    @override_settings(NOTIFICATIONS_RH_RATE_PER_MINUTE=1)
+    def test_empty_delivery_finishes_without_sending(self):
+        """A delivery with no events completes in one run, even with ready tenants left at its cursor."""
+        for enabled in (True, False):
+            with self.subTest(summary_enabled=enabled), override_settings(NOTIFICATIONS_RH_SUMMARY_ENABLED=enabled):
+                cursor = self.ready[0].id
+                delivery = RhNotificationDelivery.objects.create(after_tenant_id=cursor, failed_attempts=1)
+
+                send_rh_notifications_in_worker()
+
+                delivery.refresh_from_db()
+                self.assertEqual(delivery.status, RhNotificationDelivery.Status.DONE)
+                self.assertIsNotNone(delivery.finished_at)
+                self.assertEqual(delivery.failed_attempts, 0)
+                self.assertEqual(delivery.after_tenant_id, cursor)
+                self.notify.assert_not_called()
+                self.producer.get_producer.assert_not_called()
+
+    @override_settings(NOTIFICATIONS_RH_SUMMARY_ENABLED=True, NOTIFICATIONS_RH_RATE_PER_MINUTE=1)
+    def test_legacy_role_flags_are_read_for_each_batch(self):
+        """A public role change between batches affects a queued update without a snapshot."""
+        role = Role.objects.create(name="legacy role", tenant=Tenant.objects.get(tenant_name="public"))
+        event = queue_settled_events("rh-non-platform-default-role-updated")[0]
+        event.payload = {"name": role.name, "uuid": str(role.uuid)}
+        event.save(update_fields=["payload"])
+
+        send_rh_notifications_in_worker()
+        role.platform_default = True
+        role.save(update_fields=["platform_default"])
+        run_next_batch()
+
+        self.assertEqual(self.sent_org_ids(), ["org0", "org1"])
+        for notification, expected_flag in zip(self.notify.call_args_list, (False, True)):
+            summary = notification.args[1]
+            self.assertEqual(summary["roles_updated"][0]["platform_default"], expected_flag)
+            self.assertEqual(summary["default_access_changed"], expected_flag)
 
     def test_first_batch_sends_every_event_to_rate_worth_of_tenants(self):
         """A batch holds rate // events tenants, sends each its events in queue order, flushes and saves the cursor."""
@@ -325,6 +689,136 @@ class SendRhNotificationsTaskTests(IdentityRequest):
         send_rh_notifications_in_worker()
 
         self.assertEqual(self.sent_org_ids(), ["org0", "org0"])
+
+    @override_settings(NOTIFICATIONS_RH_SUMMARY_ENABLED=True, NOTIFICATIONS_RH_RATE_PER_MINUTE=3)
+    def test_summary_sends_one_message_per_tenant_and_uses_rate_as_tenant_count(self):
+        """All five legacy event types become one summary for each eligible tenant."""
+        events = queue_settled_events(
+            "rh-new-role-available",
+            "rh-platform-default-role-updated",
+            "rh-non-platform-default-role-updated",
+            "rh-new-role-added-to-default-access",
+            "rh-role-removed-from-default-access",
+        )
+        for event in events:
+            event.payload = {
+                "name": "group",
+                "uuid": str(uuid4()),
+                "role": {"name": "role", "uuid": str(uuid4())},
+                "rh_context": {
+                    "role": {"platform_default": False, "admin_default": True},
+                    "group": {"platform_default": True, "admin_default": True},
+                },
+            }
+            if event.event_type in {
+                "rh-new-role-available",
+                "rh-platform-default-role-updated",
+                "rh-non-platform-default-role-updated",
+            }:
+                del event.payload["role"]
+                del event.payload["rh_context"]["group"]
+            event.save(update_fields=["payload"])
+        queued = RhNotificationEvent.objects.order_by("created", "id").values("event_type", "payload")
+        original = list(queued)
+        expected = build_rh_summary(original)
+        with patch("management.notifications.notification_handlers.build_rh_summary", wraps=build_rh_summary) as build:
+            send_rh_notifications_in_worker()
+        build.assert_called_once_with(original)
+        self.assertEqual(
+            self.notify.call_args_list, [call("rh-roles-updated-summary", expected, f"org{i}") for i in range(3)]
+        )
+        delivery = RhNotificationDelivery.objects.get()
+        self.assertEqual(delivery.after_tenant_id, self.ready[2].id)
+        self.assertEqual(delivery.status, RhNotificationDelivery.Status.ACTIVE)
+        self.notify.reset_mock()
+        run_next_batch()
+        self.assertEqual(
+            self.notify.call_args_list, [call("rh-roles-updated-summary", expected, f"org{i}") for i in range(3, 5)]
+        )
+        delivery.refresh_from_db()
+        self.assertEqual(delivery.status, RhNotificationDelivery.Status.DONE)
+        self.assertEqual(list(queued.all()), original)
+        self.assertNotIn("rh_context", json.dumps(expected))
+
+    @override_settings(NOTIFICATIONS_RH_RATE_PER_MINUTE=2)
+    def test_mode_changes_at_batch_boundaries_keep_cursor_and_context(self):
+        """Switching both ways changes only remaining batches and never sends stored metadata."""
+        events = queue_settled_events("rh-new-role-available", "rh-non-platform-default-role-updated")
+        for event in events:
+            event.payload = {
+                "username": "Red Hat",
+                "name": "role",
+                "uuid": str(uuid4()),
+                "rh_context": {"role": {"platform_default": True, "admin_default": True}},
+            }
+            event.save(update_fields=["payload"])
+        queued = RhNotificationEvent.objects.order_by("created", "id").values("event_type", "payload")
+        original = list(queued)
+        send_rh_notifications_in_worker()
+        self.assertEqual(self.sent_org_ids(), ["org0", "org0"])
+        self.assertEqual([c.args[0] for c in self.notify.call_args_list], [e["event_type"] for e in original])
+        self.assertNotIn("rh_context", json.dumps(self.notify.call_args_list[0].args[1]))
+        self.notify.reset_mock()
+        with override_settings(NOTIFICATIONS_RH_SUMMARY_ENABLED=True):
+            run_next_batch()
+        self.assertEqual(self.sent_org_ids(), ["org1", "org2"])
+        self.assertTrue(all(c.args[0] == "rh-roles-updated-summary" for c in self.notify.call_args_list))
+        self.notify.reset_mock()
+        run_next_batch()
+        self.assertEqual(self.sent_org_ids(), ["org3", "org3"])
+        self.assertEqual([c.args[0] for c in self.notify.call_args_list], [e["event_type"] for e in original])
+        self.assertEqual(
+            [c.args[1] for c in self.notify.call_args_list],
+            [{"username": "Red Hat", "name": "role", "uuid": e.payload["uuid"]} for e in events],
+        )
+        self.assertEqual(list(queued.all()), original)
+
+    @override_settings(NOTIFICATIONS_RH_SUMMARY_ENABLED=True, NOTIFICATIONS_RH_RATE_PER_MINUTE=2)
+    def test_mode_switch_during_batch_applies_to_the_next_batch(self):
+        """A setting change during sending leaves the active batch's mode and size intact."""
+        events = queue_settled_events("rh-new-role-available", "rh-non-platform-default-role-updated")
+        for event in events:
+            event.payload = {
+                "username": "Red Hat",
+                "name": "role",
+                "uuid": str(uuid4()),
+                "rh_context": {"role": {"platform_default": False, "admin_default": True}},
+            }
+            event.save(update_fields=["payload"])
+
+        def switch_mode(*args):
+            settings.NOTIFICATIONS_RH_SUMMARY_ENABLED = True
+            return MagicMock()
+
+        with override_settings(NOTIFICATIONS_RH_SUMMARY_ENABLED=False):
+            self.notify.side_effect = switch_mode
+            send_rh_notifications_in_worker()
+            self.assertEqual(self.sent_org_ids(), ["org0", "org0"])
+            self.assertEqual([c.args[0] for c in self.notify.call_args_list], [e.event_type for e in events])
+
+            self.notify.reset_mock()
+            self.notify.side_effect = None
+            run_next_batch()
+            self.assertEqual(self.sent_org_ids(), ["org1", "org2"])
+            self.assertTrue(all(c.args[0] == "rh-roles-updated-summary" for c in self.notify.call_args_list))
+
+    @override_settings(NOTIFICATIONS_RH_SUMMARY_ENABLED=True, NOTIFICATIONS_RH_RATE_PER_MINUTE=2)
+    def test_summary_failed_acknowledgment_retries_from_confirmed_cursor(self):
+        """Summary mode retains acknowledgment-based progress and retry behavior."""
+        queue_settled_events("rh-new-role-available")
+        futures = [MagicMock(), MagicMock()]
+        futures[1].get.side_effect = KafkaError("broker rejected summary")
+        self.notify.side_effect = futures
+        send_rh_notifications_in_worker()
+        delivery = RhNotificationDelivery.objects.get()
+        self.assertEqual(delivery.after_tenant_id, self.ready[0].id)
+        self.assertEqual(delivery.failed_attempts, 1)
+        self.notify.reset_mock()
+        self.notify.side_effect = None
+        run_next_batch()
+        self.assertEqual(self.sent_org_ids(), ["org1", "org2"])
+        delivery.refresh_from_db()
+        self.assertEqual(delivery.failed_attempts, 0)
 
     def test_runs_less_than_a_minute_apart_send_nothing(self):
         """A run within a minute of the previous batch sends nothing, also when it would start a new delivery."""
@@ -525,6 +1019,7 @@ class SendRhNotificationsTaskTests(IdentityRequest):
         self.assertEqual(delivery.after_tenant_id, 0)
         self.notify.assert_not_called()
 
+    @override_settings(NOTIFICATIONS_RH_SUMMARY_ENABLED=True)
     def test_disabled_settings_exit_early(self):
         """Either flag turned off stops sending, and the queued events stay for later."""
         queue_settled_events("a")
@@ -643,7 +1138,7 @@ class RhNotificationsLockTests(IdentityRequest):
             other.close()
 
 
-@override_settings(NOTIFICATIONS_ENABLED=True, NOTIFICATIONS_RH_ENABLED=True)
+@override_settings(NOTIFICATIONS_ENABLED=True, NOTIFICATIONS_RH_ENABLED=True, NOTIFICATIONS_RH_SUMMARY_ENABLED=False)
 class SendRhNotificationsKafkaMessageTests(IdentityRequest):
     """Test the Kafka messages the task produces, without mocking notify()."""
 
@@ -665,7 +1160,7 @@ class SendRhNotificationsKafkaMessageTests(IdentityRequest):
         payload = {"username": "Red Hat", "name": "role", "uuid": "00000000-0000-0000-0000-000000000001"}
         RhNotificationEvent.objects.create(
             event_type="rh-new-role-available",
-            payload=payload,
+            payload={**payload, "rh_context": {"role": {"platform_default": True, "admin_default": True}}},
             created=timezone.now() - datetime.timedelta(seconds=RH_NOTIFICATIONS_SETTLE_SECONDS + 60),
         )
 
@@ -683,3 +1178,70 @@ class SendRhNotificationsKafkaMessageTests(IdentityRequest):
             },
             ANY,
         )
+
+    @override_settings(NOTIFICATIONS_RH_SUMMARY_ENABLED=True)
+    @patch("core.kafka.RBACProducer.send_kafka_message_future")
+    def test_summary_kafka_payload_has_no_internal_context(self, send_kafka_message_future):
+        """Summary Kafka envelopes contain only explicitly constructed public fields."""
+        kafka_mock = copy_call_args(send_kafka_message_future)
+        role = make_role("new", platform_default=True, admin_default=True)
+        handle_system_role_change_notification(role, "created")
+        RhNotificationEvent.objects.update(
+            created=timezone.now() - datetime.timedelta(seconds=RH_NOTIFICATIONS_SETTLE_SECONDS + 60)
+        )
+        expected = build_rh_summary(list(RhNotificationEvent.objects.values("event_type", "payload")))
+        self.assertTrue(expected["roles_created"][0]["admin_default"])
+        send_rh_notifications_in_worker()
+        kafka_mock.assert_called_once_with(
+            settings.NOTIFICATIONS_TOPIC,
+            {
+                "bundle": "console",
+                "application": "rbac",
+                "event_type": "rh-roles-updated-summary",
+                "timestamp": ANY,
+                "events": [{"metadata": {}, "payload": expected}],
+                "org_id": "ready",
+            },
+            ANY,
+        )
+        self.assertNotIn("rh_context", json.dumps(kafka_mock.call_args.args[1]))
+        self.assertEqual(
+            RhNotificationEvent.objects.get().payload["rh_context"],
+            {"role": {"platform_default": True, "admin_default": True}},
+        )
+
+    @patch("core.kafka.RBACProducer.send_kafka_message_future")
+    def test_all_legacy_wire_payloads_remain_unchanged_with_summary_disabled(self, send_kafka_message_future):
+        """Legacy Kafka messages omit the stored role and group flags for all five event types."""
+        kafka_mock = copy_call_args(send_kafka_message_future)
+        role = make_role("role")
+        group = make_role("group", platform_default=True, admin_default=True)
+        group.uuid = str(uuid4())
+        handle_system_role_change_notification(role, "created")
+        handle_system_role_change_notification(make_role("platform", platform_default=True), "updated")
+        handle_system_role_change_notification(make_role("admin", admin_default=True), "updated")
+        handle_platform_group_role_change_notification(group, role, "added")
+        handle_platform_group_role_change_notification(group, role, "removed")
+        RhNotificationEvent.objects.update(
+            created=timezone.now() - datetime.timedelta(seconds=RH_NOTIFICATIONS_SETTLE_SECONDS + 60)
+        )
+        send_rh_notifications_in_worker()
+        role_payload = {"username": "Red Hat", "name": role.name, "uuid": str(role.uuid)}
+        membership_payload = {
+            "username": "Red Hat",
+            "name": group.name,
+            "uuid": str(group.uuid),
+            "role": {"name": role.name, "uuid": str(role.uuid)},
+        }
+        self.assertCountEqual(
+            [(c.args[1]["event_type"], c.args[1]["events"][0]["payload"]) for c in kafka_mock.call_args_list],
+            [
+                ("rh-new-role-available", role_payload),
+                ("rh-platform-default-role-updated", {**role_payload, "name": "platform"}),
+                ("rh-non-platform-default-role-updated", {**role_payload, "name": "admin"}),
+                ("rh-new-role-added-to-default-access", membership_payload),
+                ("rh-role-removed-from-default-access", membership_payload),
+            ],
+        )
+        for kafka_call in kafka_mock.call_args_list:
+            self.assertNotIn("rh_context", json.dumps(kafka_call.args[1]))
