@@ -4,49 +4,46 @@ from typing import Optional
 from unittest.mock import patch
 
 from django.core.management import call_command
+from django.test import RequestFactory
+from django.test.utils import override_settings
 from django.urls import reverse
-
-from api.models import Tenant, User
 from management.audit_log.model import AuditLog
 from management.group.model import Group
 from management.group.platform import GlobalPolicyIdService
-from management.permission.scope_service import Scope
 from management.inventory_replicator.noop_replicator import NoopReplicator
-from management.role.definer import seed_roles
+from management.permission.scope_service import Scope
+from management.role.definer import seed_permissions, seed_roles
 from management.role.model import BindingMapping, Role
 from management.role.platform import platform_v2_role_uuid_for
 from management.role.v2_model import RoleV2
 from management.role_binding.model import RoleBinding
-from management.role_binding.service import RoleBindingService, CreateBindingRequest
-from management.tenant_mapping.model import TenantMapping, DefaultAccessType
+from management.role_binding.service import CreateBindingRequest, RoleBindingService
+from management.tenant_mapping.model import DefaultAccessType, TenantMapping
 from management.tenant_mapping.v2_activation import ensure_v2_write_activated
 from management.tenant_service import V2TenantBootstrapService
 from migration_tool.in_memory_tuples import (
     InMemoryRelationReplicator,
     all_of,
-    resource,
     relation,
-    subject,
+    resource,
     resource_type,
+    subject,
 )
 from migration_tool.migrate_binding_scope import migrate_all_role_bindings
 from migration_tool.models import V2role, V2rolebinding
 from tests.management.role.test_dual_write import DualWriteTestCase
-
-from django.test import RequestFactory
-from django.test.utils import override_settings
-
 from tests.util import assert_v1_v2_tuples_fully_consistent
-from tests.v2_util import make_read_tuples_mock, bootstrap_tenant_for_v2_test
+from tests.v2_util import bootstrap_tenant_for_v2_test, make_read_tuples_mock, override_scopes
+
+from api.models import Tenant, User
 
 
 @override_settings(
     V2_BOOTSTRAP_TENANT=True,
     REPLICATION_TO_RELATION_ENABLED=True,
     ATOMIC_RETRY_DISABLED=True,
-    ROOT_SCOPE_PERMISSIONS="",
-    TENANT_SCOPE_PERMISSIONS="",
 )
+@override_scopes.all_default()
 class TestRemoveOrphanRelations(DualWriteTestCase):
 
     def _do_fix_orphans(self, args: Optional[list[str]] = None):
@@ -259,6 +256,7 @@ class TestRemoveOrphanRelations(DualWriteTestCase):
         self.assertEqual(has_default_binding(t1) + has_default_binding(t2), 1)
 
     def test_reused_platform_default_role(self):
+        seed_permissions()
         seed_roles()
         g, _ = self.given_group("test group", ["p1"])
 

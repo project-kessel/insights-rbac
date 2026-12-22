@@ -16,6 +16,15 @@ reviews:
   auto_review:
     enabled: true
     drafts: false
+    # Skip automated dependency/version bump PRs from bots.
+    ignore_usernames:
+      - "red-hat-konflux[bot]"
+      - "red-hat-konflux"
+      - "renovate[bot]"
+      - "dependabot[bot]"
+      - "mintmaker[bot]"
+    ignore_title_keywords:
+      - "Update Konflux references"
   path_instructions:
     - path: "rbac/management/**"
       instructions: |

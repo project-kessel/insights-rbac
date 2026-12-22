@@ -22,7 +22,7 @@ import json
 import sys
 import tempfile
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, patch, MagicMock
 
 import grpc
 from kafka.structs import TopicPartition
@@ -72,9 +72,25 @@ def _mock_message(value):
     return mock
 
 
-def _assign_topic(consumer: RBACKafkaConsumer):
-    # We don't want to go through the whole locking mechanism.
-    consumer._expected_partitions.add(TopicPartition(consumer.topic, 0))
+def _mock_internal_consumer(consumer: RBACKafkaConsumer, topic: str, messages: list[Mock]):
+    partitions = {TopicPartition(topic=m.topic, partition=m.partition) for m in messages}
+
+    def consumer_iter():
+        consumer._on_partitions_assigned(list(partitions))
+
+        for message in messages:
+            assert message.topic == topic
+            assert message.partition == 0
+            yield message
+
+    consumer.consumer = MagicMock()
+    consumer.consumer.__iter__.return_value = iter(consumer_iter())
+    consumer.consumer.assignment.return_value = set(partitions)
+    consumer.consumer.poll.return_value = {}
+    consumer.consumer.committed.return_value = None
+    consumer.consumer.partitions_for_topic.return_value = {0}
+
+    consumer._create_consumer = Mock(return_value=consumer.consumer)
 
 
 class MessageValidatorTests(TestCase):
@@ -1002,15 +1018,6 @@ class RBACKafkaConsumerTests(TestCase):
         mock_message.offset = 123
         mock_message.topic = "test-topic"
         mock_message.leader_epoch = None
-        mock_consumer_instance.__iter__ = Mock(return_value=iter([mock_message]))
-
-        # Mock partition assignment for initial lock acquisition
-        test_partition = TopicPartition("test-topic", 0)
-        mock_consumer_instance.assignment.return_value = {test_partition}
-        mock_consumer_instance.poll.return_value = {}
-        mock_consumer_instance.committed.return_value = None
-        # Mock partitions_for_topic to return a set of partition IDs
-        mock_consumer_instance.partitions_for_topic.return_value = {0}
 
         mock_kafka_consumer.return_value = mock_consumer_instance
 
@@ -1033,7 +1040,7 @@ class RBACKafkaConsumerTests(TestCase):
 
             mock_process.side_effect = side_effect
 
-            _assign_topic(consumer)
+            _mock_internal_consumer(consumer, topic="test-topic", messages=[mock_message])
             consumer.start_consuming()
 
             mock_process.assert_called_once()
@@ -1748,8 +1755,6 @@ class FencingTokenRebalanceTests(TestCase):
         """
         from unittest.mock import MagicMock
 
-        _assign_topic(self.consumer)
-
         # Arrange: Construct consumer in a "failed" state
         self.consumer.lock_acquisition_failed = True
 
@@ -1760,7 +1765,7 @@ class FencingTokenRebalanceTests(TestCase):
         mock_message.offset = 100
 
         # Mock the consumer to return one message then stop
-        self.consumer.consumer.__iter__ = MagicMock(return_value=iter([mock_message]))
+        _mock_internal_consumer(self.consumer, topic=self.consumer.topic, messages=[mock_message])
 
         # Mock the offset manager commit method to track if it was called
         self.consumer.offset_manager.commit = MagicMock(return_value=(True, 0))

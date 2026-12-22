@@ -18,22 +18,23 @@
 
 import json
 from unittest.mock import Mock, patch
-from api.models import Tenant
 
 from django.db import transaction
 from django.test import override_settings
 from management.group.definer import (
-    seed_group,
+    _roles_by_query_or_ids,
     add_roles,
     clone_default_group_in_public_schema,
     remove_roles,
-    _roles_by_query_or_ids,
+    seed_group,
 )
-from management.role.definer import seed_roles
+from management.models import Group, Role
 from management.notifications.model import RhNotificationEvent
+from management.role.definer import seed_permissions, seed_roles
 from tests.identity_request import IdentityRequest
 from tests.management.notifications.utils import collected_rh_events
-from management.models import Group, Role
+
+from api.models import Tenant
 
 
 @override_settings(ATOMIC_RETRY_DISABLED=True)
@@ -44,6 +45,7 @@ class GroupDefinerTests(IdentityRequest):
         """Set up the group definer tests."""
         super().setUp()
         self.public_tenant = Tenant.objects.get(tenant_name="public")
+        seed_permissions()
         seed_roles()
         seed_group()
 
