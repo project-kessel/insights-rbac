@@ -27,6 +27,7 @@ insights-rbac is a Django REST Framework microservice providing Role-Based Acces
 | `CLAUDE.md` | Claude Code-specific behavioral preferences (imports this file via `@AGENTS.md`) |
 | `CONTRIBUTING.md` | Contribution workflow, code style, PR format |
 | `docs/ARCHITECTURE.md` | High-level system design, component relationships, data flow |
+| [`docs/role_bindings.md`](docs/role_bindings.md) | Role bindings architecture, default bindings, bootstrapping lifecycle invariants, backfill |
 | `docs/source/specs/v2/openapi.yaml` | V2 API specification (generated) |
 | `docs/source/specs/typespec/main.tsp` | TypeSpec source -- the contract for v2 API changes |
 | `docs/MCP.md` | MCP endpoint developer guide (protocol, tools, adding new tools) |
@@ -121,6 +122,12 @@ Run manually: `pre-commit run --all-files`
 - **Feature flag gating**: V2 routes only register when `V2_APIS_ENABLED=True`. Never register v2 routes unconditionally. V2 writes additionally require `V2WriteRequiresWorkspacesEnabled`.
 - **V2 endpoint metrics**: Prometheus metrics (`rbac_v2_api_requests_total` counter, `rbac_v2_api_request_duration_seconds` histogram) are auto-recorded by `IdentityHeaderMiddleware` for all V2 requests. The `endpoint` label is the Django URL `url_name` (e.g. `workspace-list`, `roles-detail`). When adding new V2 endpoints, verify: (1) the new `url_name` appears in metric labels automatically, (2) Grafana dashboards in `dashboards/` include the new endpoint in any endpoint-filtered panels, (3) PrometheusRule alerts in app-interface are updated if the new endpoint has different latency/error-rate expectations. See `docs/integration-guidelines.md` §12 and `rbac/rbac/middleware.py` (`_V2_APP_NAMES`).
 
+### Bootstrapping Lifecycle
+
+- **Bootstrapping vs opt-in**: Tenant bootstrap creates Kessel tuples and platform-role seeds but does NOT create local `RoleBinding` rows or set the opt-in timestamp. Opt-in creates local binding rows in an atomic transaction.
+- **Pre-opt-in read invariant**: Reads (role-binding list and by-subject GETs) must include default grants from tenant bootstrap even when local `RoleBinding` rows are absent. Never silently omit grants for bootstrapped tenants just because they have not yet transitioned to V2. If some default bindings are already stored, reads use those rows and supply only missing grants from bootstrap.
+- **Cross-reference**: See [`docs/role_bindings.md`](docs/role_bindings.md) section on [Default Role Bindings](docs/role_bindings.md#default-role-bindings) for the full specification, prerequisite handling, and backfill details.
+
 ### Testing
 
 - **Base classes**: Use `IdentityRequest` from `tests/identity_request.py` (provides tenant, identity headers, request context). Use `TransactionalIdentityRequest` for tests involving `pgtransaction.atomic(retry=...)` or `select_for_update`.
@@ -165,6 +172,7 @@ PR author checklist:
 - Do not expose integer primary keys in APIs -- use UUIDs.
 - Do not perform outbox writes or external calls outside a transaction boundary.
 - Do not return 403 for inaccessible v2 detail resources -- return 404 to prevent existence leakage.
+- Do not omit default grants from role-binding reads for bootstrapped pre-opt-in tenants -- reads must include bootstrap grants even when local binding rows are absent.
 
 ### Database Migrations
 
