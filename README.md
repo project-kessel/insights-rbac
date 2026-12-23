@@ -485,7 +485,6 @@ docs/             # Architecture and domain guideline docs
 - [V2 OpenAPI](docs/source/specs/v2/openapi.yaml) -- Generated V2 REST API contract.
 - [V2 OpenAPI JSON](docs/source/specs/v2/openapi.json) -- JSON form of the V2 REST API contract.
 - [V2 TypeSpec](docs/source/specs/typespec/main.tsp) -- Source for the V2 API contract.
-- [Relations OpenAPI](docs/source/specs/relations-openapi.yml) -- Relations API contract.
 - [Role bindings](docs/role_bindings.md) -- V1 and V2 bindings, scopes, synchronization, and queries.
 - [MCP endpoint](docs/MCP.md) -- MCP protocol, tools, and extension guide.
 - [Kafka outbound events](docs/kafka-outbound-events.md) -- Topics, event formats, and producer behavior.

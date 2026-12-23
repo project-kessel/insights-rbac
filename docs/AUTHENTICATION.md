@@ -70,7 +70,6 @@ Base path: `/_private/`
 |----------|----------------|-------------|
 | `/_private/api/v1/integrations/tenant/` | x-rh-identity | Tenant integrations |
 | `/_private/_s2s/workspaces/ungrouped/` | PSK or JWT | S2S workspace operations |
-| `/_private/api/relations/` | x-rh-identity | Relations API |
 | `/_private/api/inventory/` | x-rh-identity | Inventory operations |
 
 ---

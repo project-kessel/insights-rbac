@@ -69,7 +69,7 @@ from rest_framework.test import APIClient
 from tests.core.test_kafka import copy_call_args
 from tests.identity_request import IdentityRequest
 from tests.management.role.test_dual_write import RbacFixture
-from tests.management.role.test_view import find_in_list, relation_api_tuple
+from tests.management.role.test_view import find_in_list, inventory_api_tuple
 from tests.util import assert_v1_v2_tuples_fully_consistent
 from tests.v2_util import get_or_create_test_permission, override_scopes, seed_v2_role_from_v1
 
@@ -971,7 +971,7 @@ class GroupViewsetTests(IdentityRequest):
 
             def assert_group_tuples(tuples_to_replicate):
                 for user_id in principals_user_ids:
-                    relation_tuple = relation_api_tuple(
+                    relation_tuple = inventory_api_tuple(
                         "group",
                         group_uuid,
                         "member",
@@ -981,7 +981,7 @@ class GroupViewsetTests(IdentityRequest):
 
                     self.assertIsNotNone(find_relation_in_list(tuples_to_replicate, relation_tuple))
 
-                relation_tuple = relation_api_tuple(
+                relation_tuple = inventory_api_tuple(
                     "role_binding",
                     role_binding_id,
                     "subject",
@@ -991,7 +991,7 @@ class GroupViewsetTests(IdentityRequest):
                 )
                 self.assertIsNotNone(find_relation_in_list(tuples_to_replicate, relation_tuple))
 
-                relation_tuple = relation_api_tuple(
+                relation_tuple = inventory_api_tuple(
                     "role_binding",
                     role_binding_id,
                     "role",
@@ -1000,7 +1000,7 @@ class GroupViewsetTests(IdentityRequest):
                 )
                 self.assertIsNotNone(find_relation_in_list(tuples_to_replicate, relation_tuple))
 
-                relation_tuple = relation_api_tuple(
+                relation_tuple = inventory_api_tuple(
                     "workspace",
                     default_workspace_id,
                     "binding",
@@ -1117,21 +1117,21 @@ class GroupViewsetTests(IdentityRequest):
 
         def assert_group_tuples(tuple_to_replicate):
             relation_tuples = [
-                relation_api_tuple(
+                inventory_api_tuple(
                     "workspace",
                     str(self.default_workspace.id),
                     "binding",
                     "role_binding",
                     str(tenant_mapping.default_role_binding_uuid),
                 ),
-                relation_api_tuple(
+                inventory_api_tuple(
                     "workspace",
                     str(self.root_workspace.id),
                     "binding",
                     "role_binding",
                     str(tenant_mapping.root_scope_default_role_binding_uuid),
                 ),
-                relation_api_tuple(
+                inventory_api_tuple(
                     "tenant",
                     self.tenant.tenant_resource_id(),
                     "binding",
@@ -1600,7 +1600,7 @@ class GroupViewsetTests(IdentityRequest):
                 role=default_role, resource_type_name="workspace", resource_id=self.root_workspace.id
             )
 
-            relation_tuple = relation_api_tuple(
+            relation_tuple = inventory_api_tuple(
                 "role_binding",
                 default_binding_mapping.mappings["id"],
                 "role",
@@ -1610,7 +1610,7 @@ class GroupViewsetTests(IdentityRequest):
 
             self.assertIsNotNone(find_relation_in_list(to_add, relation_tuple))
 
-            relation_tuple = relation_api_tuple(
+            relation_tuple = inventory_api_tuple(
                 "workspace",
                 str(self.root_workspace.id),
                 "binding",
@@ -1620,7 +1620,7 @@ class GroupViewsetTests(IdentityRequest):
 
             self.assertIsNotNone(find_relation_in_list(to_add, relation_tuple))
 
-            relation_tuple = relation_api_tuple(
+            relation_tuple = inventory_api_tuple(
                 "role_binding",
                 default_binding_mapping.mappings["id"],
                 "subject",
@@ -1631,7 +1631,7 @@ class GroupViewsetTests(IdentityRequest):
 
             self.assertIsNotNone(find_relation_in_list(to_add, relation_tuple))
 
-            relation_tuple = relation_api_tuple(
+            relation_tuple = inventory_api_tuple(
                 "workspace",
                 str(self.default_workspace.id),
                 "binding",
@@ -1645,7 +1645,7 @@ class GroupViewsetTests(IdentityRequest):
                 role=system_role, resource_type_name="workspace", resource_id=self.default_workspace.id
             )
 
-            relation_tuple = relation_api_tuple(
+            relation_tuple = inventory_api_tuple(
                 "role_binding",
                 str(added_binding_mapping.mappings["id"]),
                 "role",
@@ -1657,7 +1657,7 @@ class GroupViewsetTests(IdentityRequest):
 
             # The added role should be bound in the default workspace because it has no permissions (and thus has the
             # DEFAULT scope).
-            relation_tuple = relation_api_tuple(
+            relation_tuple = inventory_api_tuple(
                 "workspace",
                 str(self.default_workspace.id),
                 "binding",
@@ -1667,7 +1667,7 @@ class GroupViewsetTests(IdentityRequest):
 
             self.assertIsNotNone(find_relation_in_list(to_add, relation_tuple))
 
-            relation_tuple = relation_api_tuple(
+            relation_tuple = inventory_api_tuple(
                 "role_binding",
                 added_binding_mapping.mappings["id"],
                 "subject",
@@ -1824,7 +1824,7 @@ class GroupViewsetTests(IdentityRequest):
                 resource_id=self.tenant.tenant_resource_id(),
             )
 
-            relation_tuple = relation_api_tuple(
+            relation_tuple = inventory_api_tuple(
                 "role_binding",
                 binding_mapping.mappings["id"],
                 "role",
@@ -1834,7 +1834,7 @@ class GroupViewsetTests(IdentityRequest):
 
             self.assertIsNotNone(find_relation_in_list(tuple_to_replicate, relation_tuple))
 
-            relation_tuple = relation_api_tuple(
+            relation_tuple = inventory_api_tuple(
                 "tenant",
                 self.tenant.tenant_resource_id(),
                 "binding",
@@ -1844,7 +1844,7 @@ class GroupViewsetTests(IdentityRequest):
 
             self.assertIsNotNone(find_relation_in_list(tuple_to_replicate, relation_tuple))
 
-            relation_tuple = relation_api_tuple(
+            relation_tuple = inventory_api_tuple(
                 "role_binding",
                 binding_mapping.mappings["id"],
                 "subject",
@@ -1856,7 +1856,7 @@ class GroupViewsetTests(IdentityRequest):
 
             tenant_mapping = TenantMapping.objects.get(tenant=self.tenant)
 
-            relation_tuple = relation_api_tuple(
+            relation_tuple = inventory_api_tuple(
                 "workspace",
                 str(self.default_workspace.id),
                 "binding",
@@ -1960,7 +1960,7 @@ class GroupViewsetTests(IdentityRequest):
 
             tenant_mapping = TenantMapping.objects.get(tenant=self.tenant)
 
-            relation_tuple = relation_api_tuple(
+            relation_tuple = inventory_api_tuple(
                 "workspace",
                 str(self.default_workspace.id),
                 "binding",
@@ -6763,7 +6763,7 @@ class GroupViewNonAdminTests(IdentityRequest):
         self.assertEqual(1, len(to_add))
 
         def assert_group_tuples(tuples_to_replicate: list):
-            relation_tuple = relation_api_tuple(
+            relation_tuple = inventory_api_tuple(
                 "role_binding",
                 binding_mapping.mappings["id"],
                 "subject",
@@ -6820,7 +6820,7 @@ class GroupViewNonAdminTests(IdentityRequest):
         self.assertEqual(3, len(to_add))
 
         def assert_group_tuples(tuple_to_replicate):
-            relation_tuple = relation_api_tuple(
+            relation_tuple = inventory_api_tuple(
                 "role_binding",
                 binding_mapping.mappings["id"],
                 "role",
@@ -6829,7 +6829,7 @@ class GroupViewNonAdminTests(IdentityRequest):
             )
             self.assertIsNotNone(find_relation_in_list(tuple_to_replicate, relation_tuple))
 
-            relation_tuple = relation_api_tuple(
+            relation_tuple = inventory_api_tuple(
                 "role_binding",
                 binding_mapping.mappings["id"],
                 "subject",
@@ -6840,7 +6840,7 @@ class GroupViewNonAdminTests(IdentityRequest):
 
             self.assertIsNotNone(find_relation_in_list(tuple_to_replicate, relation_tuple))
 
-            relation_tuple = relation_api_tuple(
+            relation_tuple = inventory_api_tuple(
                 "workspace",
                 str(self.default_workspace.id),
                 "binding",

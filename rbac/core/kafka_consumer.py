@@ -391,7 +391,7 @@ class RBACKafkaConsumer(BaseRBACKafkaConsumer[None]):
         return settings.RBAC_KAFKA_CONSUMER_GROUP_ID
 
     def _acquire_lock(self, lock_id: str) -> str:
-        """Acquire a lock token from the Relations API.
+        """Acquire a lock token from the Inventory API.
 
         Args:
             lock_id: Unique identifier for the lock (format: "consumer-group/partition")

@@ -19,7 +19,6 @@
 #   # use API_URL=http://localhost:9080; stack uses mock Kessel by default
 #
 # Real stage Kessel instead of mock (requires port-forward on host :9000):
-#   RELATION_API_SERVER=host.docker.internal:9000 \
 #   INVENTORY_API_SERVER=host.docker.internal:9000 \
 #   docker compose -f docker-compose.local.yml up --build -d --scale mock-kessel=0
 
@@ -58,10 +57,7 @@ x-rbac-env: &rbac-env
   RBAC_KAFKA_CONSUMER_TOPIC: outbox.event.relations-replication-event
   RBAC_KAFKA_CONSUMER_GROUP_ID: rbac-consumer-group-local
   RBAC_KAFKA_CUSTOM_CONSUMER_BROKER: kafka:9092
-  RELATION_API_SERVER: ${RELATION_API_SERVER:-mock-kessel:50051}
   INVENTORY_API_SERVER: ${INVENTORY_API_SERVER:-mock-kessel:50051}
-  RELATIONS_API_CLIENT_ID: ${RELATIONS_API_CLIENT_ID:-}
-  RELATIONS_API_CLIENT_SECRET: ${RELATIONS_API_CLIENT_SECRET:-}
   INVENTORY_API_CLIENT_ID: ${INVENTORY_API_CLIENT_ID:-}
   INVENTORY_API_CLIENT_SECRET: ${INVENTORY_API_CLIENT_SECRET:-}
   SYSTEM_DEFAULT_ROOT_WORKSPACE_ROLE_UUID: e31b93d4-8570-4cfe-a79f-8421560e1487

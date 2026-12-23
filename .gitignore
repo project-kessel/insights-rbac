@@ -148,6 +148,10 @@ rbac/management/principal/umb_certs/
 # Upstream checkouts cloned by the full local stack
 .local-deps/
 
+# Local scratch dir for the full local Kessel stack (contains local credentials)
+.local-tmp/
+inv.yaml
+
 # direnv
 .envrc
 

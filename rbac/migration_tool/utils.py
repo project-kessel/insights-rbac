@@ -1,4 +1,4 @@
-"""Utilities for working with the relation API server."""
+"""Utilities for building relation tuples for the Kessel Inventory API."""
 
 from typing import Optional, Tuple
 

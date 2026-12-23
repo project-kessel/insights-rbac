@@ -465,7 +465,7 @@ class CustomRolePermissionChecker(InventoryApiBaseChecker):
     """Subclass to check custom role permission relations are correct on inventory api."""
 
     def _check_permission_tuples_via_read(self, tuples: Sequence[RelationTuple], role_uuid: str) -> bool:
-        """Verify permission tuples exist using the Relations API ReadTuples.
+        """Verify permission tuples exist using the Inventory API ReadTuples.
 
         All custom role permission tuples use wildcard subjects (rbac/principal:*) by SpiceDB
         schema design. The Check API rejects wildcards, so we use ReadTuples which queries
@@ -502,7 +502,7 @@ class CustomRolePermissionChecker(InventoryApiBaseChecker):
         return all_present
 
     def check_custom_role_permissions(self, permission_tuples: Sequence[RelationTuple], role_uuid: str) -> bool:
-        """Core logic to check custom role permission relations via the Relations API.
+        """Core logic to check custom role permission relations via the Inventory API.
 
         Each permission tuple represents: rbac/role:<uuid>#<permission>@rbac/principal:*
         The caller may also include the role's owner tuple (rbac/role:<uuid>#owner@rbac/tenant:<id>),

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Mock Kessel Relations gRPC server for local testing.
+"""Mock Kessel Inventory gRPC server for local testing.
 
 Implements KesselTupleService with always-success responses.
-The Kafka consumer connects here instead of the real Kessel Relations API.
+The Kafka consumer connects here instead of the real Kessel Inventory API.
 """
 
 import logging

@@ -2172,7 +2172,7 @@ def lookup_subjects(request):
 
 
 def group_assignments(request, group_uuid):
-    """Calculate and check if group-principals are correct on relations api."""
+    """Calculate and check if group-principals are correct on the Inventory API."""
     group = get_object_or_404(Group, uuid=group_uuid)
     principals = list(group.principals.all())
     relations_dual_write_handler = InventoryApiDualWriteGroupHandler(

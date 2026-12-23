@@ -977,7 +977,7 @@ class CrossAccountRequestViewTests(CrossAccountRequestTest):
     @override_settings(PRINCIPAL_USER_DOMAIN="localhost")
     @patch("management.inventory_replicator.outbox_replicator.OutboxReplicator.replicate")
     def test_approval_replicates_bindings(self, replicate):
-        """Test that when cross account access is approved, role bindings are replicated to Relations."""
+        """Test that when cross account access is approved, role bindings are replicated to Kessel Inventory."""
         replicate.side_effect = self.replicator.replicate
 
         # Modify pending request such that it includes roles
@@ -1042,7 +1042,7 @@ class CrossAccountRequestViewTests(CrossAccountRequestTest):
     @override_settings(PRINCIPAL_USER_DOMAIN="localhost")
     @patch("management.inventory_replicator.outbox_replicator.OutboxReplicator.replicate")
     def test_approval_and_deny_replicates_bindings(self, replicate):
-        """Test that when cross account access is approved, role bindings are replicated to Relations."""
+        """Test that when cross account access is approved, role bindings are replicated to Kessel Inventory."""
         replicate.side_effect = self.replicator.replicate
 
         # Modify pending request such that it includes roles

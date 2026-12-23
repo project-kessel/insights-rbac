@@ -1,11 +1,11 @@
 ---
 name: relationship-query
-description: Query relationships in SpiceDB/Kessel via the RBAC relations API
+description: Query relationships in SpiceDB/Kessel via the RBAC internal Inventory API
 ---
 
 # Relationship Query Tool
 
-Use this skill to query relationships stored in SpiceDB/Kessel via the RBAC internal relations API.
+Use this skill to query relationships stored in SpiceDB/Kessel via the RBAC internal Inventory API.
 
 ## Prerequisites
 

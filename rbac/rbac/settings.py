@@ -715,20 +715,6 @@ REDHAT_SSO = ENVIRONMENT.get_value("REDHAT_SSO", default="")
 OPENID_URL = ENVIRONMENT.get_value("OPENID_URL", default="/auth/realms/redhat-external/protocol/openid-connect/token")
 SCOPE = ENVIRONMENT.get_value("SCOPE", default="openid")
 TOKEN_GRANT_TYPE = ENVIRONMENT.get_value("TOKEN_GRANT_TYPE", default="client_credentials")
-RELATION_API_SERVER = ENVIRONMENT.get_value("RELATION_API_SERVER", default="localhost:9000")
-KESSEL_RELATION_CLOWDER_APPLICATION_NAME = "kessel-relations"
-
-if CLOWDER_ENABLED and ENVIRONMENT.get_value("RELATION_API_SERVER", default=None) is None:
-    try:
-        hostname = DependencyEndpoints[KESSEL_RELATION_CLOWDER_APPLICATION_NAME]["api"].hostname
-        RELATION_API_SERVER = f"{hostname}:9000"
-    except KeyError as e:
-        # Note: Can't use logging here as it runs before Django logging config is applied
-        print(
-            f"WARNING: Dependency endpoint for '{KESSEL_RELATION_CLOWDER_APPLICATION_NAME}' not found: {e}. "
-            f"Falling back to default RELATION_API_SERVER value: {RELATION_API_SERVER}"
-        )
-
 INVENTORY_API_CLIENT_ID = ENVIRONMENT.get_value("INVENTORY_API_CLIENT_ID", default="")
 INVENTORY_API_CLIENT_SECRET = ENVIRONMENT.get_value("INVENTORY_API_CLIENT_SECRET", default="")
 INVENTORY_API_TOKEN_URL = ENVIRONMENT.get_value(

@@ -81,7 +81,7 @@ def normalize_and_sort(json_obj):
 def replication_event_for_v1_role(v1_role_uuid, bound_workspace_id, org_id=None, event_type="create_custom_role"):
     """Create a replication event for a v1 role."""
     event = {
-        "relations_to_add": relation_api_tuples_for_v1_role(
+        "relations_to_add": inventory_api_tuples_for_v1_role(
             v1_role_uuid=v1_role_uuid,
             bound_workspace_id=bound_workspace_id,
         ),
@@ -95,21 +95,21 @@ def replication_event_for_v1_role(v1_role_uuid, bound_workspace_id, org_id=None,
     return event
 
 
-def relation_api_tuples_for_v1_role(v1_role_uuid, bound_workspace_id):
-    """Create a relation API tuple for a v1 role."""
+def inventory_api_tuples_for_v1_role(v1_role_uuid, bound_workspace_id):
+    """Create an Inventory API tuple for a v1 role."""
     v1_role = Role.objects.get(uuid=v1_role_uuid)
     mappings = BindingMapping.objects.filter(role=v1_role.id).all()
     relations = []
     seen_v2_role_ids = set()
     for role_binding in [m.get_role_binding() for m in mappings]:
-        relation_tuple = relation_api_tuple("role_binding", role_binding.id, "role", "role", role_binding.role.id)
+        relation_tuple = inventory_api_tuple("role_binding", role_binding.id, "role", "role", role_binding.role.id)
         relations.append(relation_tuple)
 
         for permission in role_binding.role.permissions:
-            relation_tuple = relation_api_tuple("role", role_binding.role.id, permission, "principal", "*")
+            relation_tuple = inventory_api_tuple("role", role_binding.role.id, permission, "principal", "*")
             relations.append(relation_tuple)
         if "app_all_read" in role_binding.role.permissions:
-            relation_tuple = relation_api_tuple(
+            relation_tuple = inventory_api_tuple(
                 "workspace",
                 bound_workspace_id,
                 "binding",
@@ -118,7 +118,7 @@ def relation_api_tuples_for_v1_role(v1_role_uuid, bound_workspace_id):
             )
             relations.append(relation_tuple)
         else:
-            relation_tuple = relation_api_tuple("keya/id", "valueA", "binding", "role_binding", role_binding.id)
+            relation_tuple = inventory_api_tuple("keya/id", "valueA", "binding", "role_binding", role_binding.id)
             relations.append(relation_tuple)
 
         if role_binding.role.id not in seen_v2_role_ids:
@@ -126,12 +126,12 @@ def relation_api_tuples_for_v1_role(v1_role_uuid, bound_workspace_id):
             tenant_resource_id = v1_role.tenant.tenant_resource_id()
             if tenant_resource_id:
                 relations.append(
-                    relation_api_tuple("role", role_binding.role.id, "owner", "tenant", tenant_resource_id)
+                    inventory_api_tuple("role", role_binding.role.id, "owner", "tenant", tenant_resource_id)
                 )
     return relations
 
 
-def relation_api_tuple(
+def inventory_api_tuple(
     resource_type,
     resource_id,
     relation,
@@ -141,20 +141,20 @@ def relation_api_tuple(
 ):
     """Helper function for creating a relation tuple in json."""
     return {
-        "resource": relation_api_resource(resource_type, resource_id),
+        "resource": inventory_api_resource(resource_type, resource_id),
         "relation": relation,
-        "subject": relation_api_subject(subject_type, subject_id, subject_relation),
+        "subject": inventory_api_subject(subject_type, subject_id, subject_relation),
     }
 
 
-def relation_api_subject(subject_type, subject_id, subject_relation=None):
-    subject = {"subject": relation_api_resource(subject_type, subject_id)}
+def inventory_api_subject(subject_type, subject_id, subject_relation=None):
+    subject = {"subject": inventory_api_resource(subject_type, subject_id)}
     if subject_relation is not None:
         subject["relation"] = subject_relation
     return subject
 
 
-def relation_api_resource(type_resource, id_resource):
+def inventory_api_resource(type_resource, id_resource):
     """Helper function for creating a relation resource in json."""
     return {"type": {"namespace": "rbac", "name": type_resource}, "id": id_resource}
 
@@ -1669,7 +1669,7 @@ class RoleViewsetTests(IdentityRequest):
         test_data["access"] = new_access_data
         url = reverse("v1_management:role-detail", kwargs={"uuid": role_uuid})
         client = APIClient()
-        current_relations = relation_api_tuples_for_v1_role(role_uuid, str(self.default_workspace.id))
+        current_relations = inventory_api_tuples_for_v1_role(role_uuid, str(self.default_workspace.id))
 
         response = client.put(url, test_data, format="json", **self.headers)
         replication_event = replication_event_for_v1_role(
@@ -2002,7 +2002,7 @@ class RoleViewsetTests(IdentityRequest):
                 "created_at": ANY,
             },
         }
-        current_relations = relation_api_tuples_for_v1_role(role_uuid, str(self.default_workspace.id))
+        current_relations = inventory_api_tuples_for_v1_role(role_uuid, str(self.default_workspace.id))
         replication_event["relations_to_remove"] = current_relations
         response = client.delete(url, **self.headers)
         actual_call_arg = mock_method.call_args[0][0]
@@ -2205,7 +2205,9 @@ class RoleViewsetTests(IdentityRequest):
                 "created_at": ANY,
             },
         }
-        current_relations = relation_api_tuples_for_v1_role(role_uuid, bound_workspace_id=str(self.child_workspace.id))
+        current_relations = inventory_api_tuples_for_v1_role(
+            role_uuid, bound_workspace_id=str(self.child_workspace.id)
+        )
         replication_event["relations_to_remove"] = current_relations
         response = client.delete(url, **self.headers)
         actual_call_arg = mock_method.call_args[0][0]

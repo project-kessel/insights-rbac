@@ -1855,7 +1855,7 @@ class FencingTokenProcessingTests(TestCase):
     @patch("core.kafka_consumer.inventory_api_replication.write_relationships")
     @patch("core.kafka_consumer.inventory_api_replication.delete_relationships")
     def test_fencing_check_included_in_api_calls(self, mock_delete, mock_write):
-        """Test that fencing check is included in Relations API calls."""
+        """Test that fencing check is included in Inventory API calls."""
         from core.kafka_consumer import DebeziumMessage
 
         # Mock responses
