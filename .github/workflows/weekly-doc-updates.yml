@@ -1,0 +1,324 @@
+name: Weekly documentation updates
+
+on:
+  schedule:
+    - cron: "0 9 * * 1"
+      timezone: "Europe/Prague"
+  workflow_dispatch: {}
+
+permissions: {}
+
+concurrency:
+  group: weekly-doc-updates
+  cancel-in-progress: false
+
+jobs:
+  generate:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    # Fullsend caps the agent at 20 minutes. Allow time for setup and scanning.
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      id-token: write
+      packages: read
+      pull-requests: read
+    defaults:
+      run:
+        working-directory: repository
+    outputs:
+      generation_sha: ${{ steps.collect.outputs.generation_sha }}
+      window_key: ${{ steps.collect.outputs.window_key }}
+      window_start: ${{ steps.collect.outputs.window_start }}
+      window_end: ${{ steps.collect.outputs.window_end }}
+      reuse_branch: ${{ steps.existing.outputs.reuse_branch }}
+      has_patch: ${{ steps.patch.outputs.changed }}
+    steps:
+      - name: Check out the default branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: repository
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Collect pull requests merged in the last seven days
+        id: collect
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          # Anchor scheduled windows to the Prague calendar so runner delays
+          # and daylight saving changes do not leave gaps between weekly runs.
+          window="$(python3 - <<'PY'
+          from datetime import datetime, timedelta, timezone
+          import os
+          from zoneinfo import ZoneInfo
+
+          end = datetime.now(timezone.utc)
+          if os.environ["GITHUB_EVENT_NAME"] == "schedule":
+              local = end.astimezone(ZoneInfo("Europe/Prague"))
+              end = (local - timedelta(days=local.weekday())).replace(
+                  hour=9, minute=0, second=0, microsecond=0
+              )
+              if end > local:
+                  end -= timedelta(weeks=1)
+          start = end - timedelta(weeks=1)
+          for bound in (start, end):
+              print(bound.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), end=" ")
+          PY
+          )"
+          read -r window_start window_end <<< "$window"
+          # Fetch after choosing the cutoff so the source includes the collected merges.
+          git fetch --no-tags origin "refs/heads/$DEFAULT_BRANCH"
+          git switch --detach FETCH_HEAD
+          generation_sha="$(git rev-parse HEAD)"
+          search_date="${window_start%%T*}"
+          candidates="$(gh pr list \
+            --repo "$GITHUB_REPOSITORY" \
+            --base "$DEFAULT_BRANCH" \
+            --state merged \
+            --search "merged:>=$search_date" \
+            --limit 1000 \
+            --json number,title,mergedAt,url,files)"
+          if (( $(jq 'length' <<<"$candidates") >= 1000 )); then
+            echo "The merged PR search reached its 1000-result cap." >&2
+            exit 1
+          fi
+          pull_requests="$(jq --arg start "$window_start" --arg end "$window_end" \
+            '[.[] | select(.mergedAt != null and .mergedAt >= $start and .mergedAt < $end)
+              | {number, title, mergedAt, url, files: [.files[]?.path]}]' \
+            <<<"$candidates")"
+          count="$(jq 'length' <<<"$pull_requests")"
+          window_key="${window_start%%T*}"
+          {
+            echo "window_start=$window_start"
+            echo "window_end=$window_end"
+            echo "window_key=$window_key"
+            echo "generation_sha=$generation_sha"
+          } >> "$GITHUB_OUTPUT"
+          if (( count == 0 )); then
+            echo "No pull requests were merged in the last seven days."
+            exit 0
+          fi
+          input_dir="$RUNNER_TEMP/weekly-fullsend/agent-input/weekly-doc-updates"
+          mkdir -p "$input_dir"
+          jq --arg start "$window_start" --arg end "$window_end" \
+            '{window_start_utc: $start, window_end_utc: $end, pull_requests: .}' \
+            <<<"$pull_requests" > "$input_dir/merged-prs.json"
+          echo "has_prs=true" >> "$GITHUB_OUTPUT"
+          echo "Collected $count merged pull request(s)."
+
+      - name: Look for an existing PR or branch
+        id: existing
+        if: steps.collect.outputs.has_prs == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          WINDOW_KEY: ${{ steps.collect.outputs.window_key }}
+        run: |
+          set -euo pipefail
+          branch="automation/weekly-doc-updates-$WINDOW_KEY"
+          prior_pr="$(gh api --method GET "repos/$GITHUB_REPOSITORY/pulls" \
+            -f state=all -f base="$DEFAULT_BRANCH" -f head="$GITHUB_REPOSITORY_OWNER:$branch" \
+            --jq '.[0].number // empty')"
+          if [[ -n "$prior_pr" ]]; then
+            echo "PR #$prior_pr already covered this window."
+            exit 0
+          fi
+          remote="$(git ls-remote --heads origin "refs/heads/$branch")"
+          if [[ -n "$remote" ]]; then
+            echo "Reusing $branch after validating it in the publishing job."
+            echo "reuse_branch=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run_agent=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Prepare isolated inference and secret scanning
+        if: steps.existing.outputs.run_agent == 'true'
+        env:
+          GATEWAY_URL: ${{ vars.WEEKLY_DOCS_GATEWAY_URL }}
+          GATEWAY_AUDIENCE: ${{ vars.WEEKLY_DOCS_GATEWAY_AUDIENCE }}
+          GATEWAY_MODEL: ${{ vars.WEEKLY_DOCS_GATEWAY_MODEL }}
+        run: |
+          set -euo pipefail
+          : "${GATEWAY_URL:?Set WEEKLY_DOCS_GATEWAY_URL to the approved inference gateway}"
+          : "${GATEWAY_AUDIENCE:?Set WEEKLY_DOCS_GATEWAY_AUDIENCE to its OIDC audience}"
+          : "${GATEWAY_MODEL:?Set WEEKLY_DOCS_GATEWAY_MODEL to its authorized model ID}"
+          config_dir="$RUNNER_TEMP/weekly-fullsend"
+          for path in agents/weekly-doc-updates.md harness/weekly-doc-updates.yaml policies/base.yaml; do
+            install -D -m 644 ".fullsend/$path" "$config_dir/$path"
+          done
+          install -D -m 755 .fullsend/scripts/weekly-doc-patch.py "$config_dir/scripts/weekly-doc-patch.py"
+          # JSON is valid YAML. Keep the per-run configuration outside the target checkout.
+          jq -n --arg url "$GATEWAY_URL" --arg audience "$GATEWAY_AUDIENCE" --arg model "$GATEWAY_MODEL" '{
+            version: "1",
+            runtime: "pi",
+            roles: ["coder"],
+            agents: [{
+              name: "weekly-doc-updates",
+              source: "harness/weekly-doc-updates.yaml",
+              model: ("gateway/" + $model)
+            }],
+            inference: {gateway: {
+              url: $url, audience: $audience, auth: "oidc",
+              models: {($model): {api: "openai-completions"}}
+            }},
+            artifacts: {content: "metadata"},
+            progress: {verbosity: "quiet"}
+          }' > "$config_dir/config.yaml"
+          python3 .fullsend/scripts/weekly-doc-patch.py install
+
+      - name: Run Fullsend documentation agent
+        if: steps.existing.outputs.run_agent == 'true'
+        uses: fullsend-ai/fullsend@d11de3ea0dde5aa652110b6716c19e000c426df7 # v0.57.1
+        with:
+          agent: weekly-doc-updates
+          version: v0.57.1
+          fullsend-dir: ${{ runner.temp }}/weekly-fullsend
+          target-repo: ${{ github.workspace }}/repository
+          github_token: ${{ github.token }}
+
+      - name: Check for an exported documentation patch
+        id: patch
+        if: steps.existing.outputs.run_agent == 'true'
+        run: |
+          set -euo pipefail
+          patch="$RUNNER_TEMP/weekly-doc-updates.patch"
+          if [[ ! -f "$patch" ]]; then
+            echo "The Fullsend post-script did not export a patch." >&2
+            exit 1
+          fi
+          if [[ -s "$patch" ]]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No documentation changes to publish."
+          fi
+
+      - name: Upload scanned documentation patch
+        if: steps.patch.outputs.changed == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: weekly-doc-updates-patch
+          path: ${{ runner.temp }}/weekly-doc-updates.patch
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
+  publish:
+    needs: generate
+    if: needs.generate.outputs.has_patch == 'true' || needs.generate.outputs.reuse_branch == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Check out the generation commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.generate.outputs.generation_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install the pinned secret scanner
+        run: python3 .fullsend/scripts/weekly-doc-patch.py install
+
+      - name: Download documentation patch
+        if: needs.generate.outputs.has_patch == 'true'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: weekly-doc-updates-patch
+          path: ${{ runner.temp }}/weekly-doc-updates
+
+      - name: Prepare and validate the publishing commit
+        id: publish_commit
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          WINDOW_KEY: ${{ needs.generate.outputs.window_key }}
+          REUSE_BRANCH: ${{ needs.generate.outputs.reuse_branch }}
+        run: |
+          set -euo pipefail
+          branch="automation/weekly-doc-updates-$WINDOW_KEY"
+          # Keep the validator from the generation checkout when rebase changes HEAD.
+          validator="$RUNNER_TEMP/weekly-doc-patch.py"
+          cp .fullsend/scripts/weekly-doc-patch.py "$validator"
+          git fetch --no-tags origin "refs/heads/$DEFAULT_BRANCH:refs/remotes/origin/$DEFAULT_BRANCH"
+          if [[ "$REUSE_BRANCH" == true ]]; then
+            git fetch --no-tags origin "refs/heads/$branch"
+            head="$(git rev-parse FETCH_HEAD)"
+          else
+            # Keep Git's patch diagnostics from echoing untrusted content to the public log.
+            if ! git apply --index --whitespace=error "$RUNNER_TEMP/weekly-doc-updates/weekly-doc-updates.patch" \
+                > /dev/null 2>&1; then
+              echo "The patch could not be applied to its generation commit." >&2
+              exit 1
+            fi
+            python3 "$validator" check --cached HEAD
+            generation_sha="$(git rev-parse HEAD)"
+            git -c user.name="github-actions[bot]" \
+                -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+                commit -m "docs: update weekly documentation"
+            if ! git -c user.name="github-actions[bot]" \
+                -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+                rebase --onto "origin/$DEFAULT_BRANCH" "$generation_sha" > /dev/null 2>&1; then
+              echo "The patch could not be rebased onto the default branch." >&2
+              exit 1
+            fi
+            head="$(git rev-parse HEAD)"
+          fi
+          comparison="origin/$DEFAULT_BRANCH...$head"
+          if git diff --quiet "$comparison"; then
+            echo "The documentation branch has no changes against $DEFAULT_BRANCH."
+            exit 0
+          fi
+          python3 "$validator" check "$comparison"
+          echo "head=$head" >> "$GITHUB_OUTPUT"
+
+      - name: Push validated documentation branch and open a draft PR
+        if: steps.publish_commit.outputs.head != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          WINDOW_START: ${{ needs.generate.outputs.window_start }}
+          WINDOW_END: ${{ needs.generate.outputs.window_end }}
+          WINDOW_KEY: ${{ needs.generate.outputs.window_key }}
+          REUSE_BRANCH: ${{ needs.generate.outputs.reuse_branch }}
+          VALIDATED_HEAD: ${{ steps.publish_commit.outputs.head }}
+        run: |
+          set -euo pipefail
+          branch="automation/weekly-doc-updates-$WINDOW_KEY"
+          prior_pr="$(gh api --method GET "repos/$GITHUB_REPOSITORY/pulls" \
+            -f state=all -f base="$DEFAULT_BRANCH" -f head="$GITHUB_REPOSITORY_OWNER:$branch" \
+            --jq '.[0].number // empty')"
+          if [[ -n "$prior_pr" ]]; then
+            echo "PR #$prior_pr already covered this window."
+            exit 0
+          fi
+          if [[ "$REUSE_BRANCH" == true ]]; then
+            remote="$(git ls-remote --heads origin "refs/heads/$branch")"
+            if [[ "${remote%%$'\t'*}" != "$VALIDATED_HEAD" ]]; then
+              echo "The remote branch changed during validation. Rerun to validate the new revision." >&2
+              exit 1
+            fi
+          else
+            # An empty expected ref creates the branch only if it is still absent.
+            git -c credential.helper= -c 'credential.helper=!gh auth git-credential' \
+              push --force-with-lease="refs/heads/$branch:" origin "$VALIDATED_HEAD:refs/heads/$branch"
+          fi
+          body_file="$RUNNER_TEMP/weekly-doc-updates-pr.md"
+          cat > "$body_file" <<EOF
+          ## Summary
+
+          Documentation updates for the automation window starting $WINDOW_START (UTC).
+          This run collected merged pull requests through $WINDOW_END (UTC).
+
+          Please verify each generated change against the merged implementation.
+          EOF
+          gh pr create \
+            --repo "$GITHUB_REPOSITORY" \
+            --base "$DEFAULT_BRANCH" \
+            --head "$branch" \
+            --draft \
+            --title "docs: weekly documentation updates ($WINDOW_KEY)" \
+            --body-file "$body_file"

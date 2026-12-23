@@ -1,0 +1,15 @@
+---
+agent: agents/weekly-doc-updates.md
+description: Update maintained documentation from changes merged in the last seven days
+role: coder
+slug: fullsend-weekly-doc-updates
+image: ghcr.io/fullsend-ai/fullsend-code@sha256:3055d4f52136a7c89fb8aa1976b468a5f9dd929c6be55fd6cd958e222c6e18ca
+policy: policies/base.yaml
+privilege_levels:
+  default: read
+post_script: scripts/weekly-doc-patch.py
+effort: high
+agent_input: agent-input/weekly-doc-updates
+input_source: external
+readonly_repo: false
+timeout_minutes: 20
