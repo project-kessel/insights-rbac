@@ -19,12 +19,15 @@
 from typing import Optional
 
 from management.atomic_transactions import atomic_with_retry, run_atomic_with_retry
+from management.exceptions import DefaultBindingPrerequisiteError
+from management.group.platform import DefaultGroupNotAvailableError
 from management.metric_utils import track_result_metric
 from management.permissions import AdminAccessPermission
 from management.tenant_mapping.v2_activation import is_v2_opted_in, set_v2_opt_in_state
 from management.tenant_mapping.v2_eligibility import OptInEligibleState, OptInIneligibleState, check_v2_eligibility
 from prometheus_client import Counter, Histogram
 from rest_framework import permissions, serializers, status
+from rest_framework.exceptions import APIException
 from rest_framework.response import Response
 from rest_framework.viewsets import ViewSet
 
@@ -175,7 +178,10 @@ class OptInViewSet(ViewSet):
                 result("success")
                 return self._state_response_for(request.tenant)
 
-            return do_process()
+            try:
+                return do_process()
+            except (DefaultBindingPrerequisiteError, DefaultGroupNotAvailableError) as exc:
+                raise APIException(detail=str(exc) or "Platform default group not available") from exc
 
     def eligibility(self, request):
         """Determine whether the requestor's tenant can be opted into V2."""

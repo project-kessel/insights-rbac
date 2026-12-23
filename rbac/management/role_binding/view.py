@@ -26,6 +26,8 @@ from management.permissions.role_binding_access import (
     RoleBindingSystemUserAccessPermission,
 )
 from management.permissions.v2_edit_api_access import V2WriteRequiresWorkspacesEnabled
+from management.role_binding.bootstrap_reads import include_bootstrap_grants
+from management.subject import SubjectType
 from management.v2_mixins import AtomicOperationsMixin
 from rest_framework import status
 from rest_framework.decorators import action
@@ -112,6 +114,13 @@ class RoleBindingViewSet(AtomicOperationsMixin, BaseV2ViewSet):
         if self.action == "by_subject":
             return RoleBindingOutputSerializer
         return RoleBindingListOutputSerializer
+
+    def paginate_queryset(self, queryset):
+        """Include bootstrap group grants when evaluating either role binding GET."""
+        if self.request.query_params.get("subject_type") == SubjectType.USER:
+            return super().paginate_queryset(queryset)
+        with include_bootstrap_grants(self.request.tenant):
+            return super().paginate_queryset(queryset)
 
     def list(self, request, *args, **kwargs):
         """Get a list of role bindings.

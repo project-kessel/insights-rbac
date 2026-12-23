@@ -2918,7 +2918,7 @@
             }
           },
           "500": {
-            "description": "Unexpected Error",
+            "description": "Opt-in failed. If a default role binding prerequisite is missing, the error detail identifies it.",
             "content": {
               "application/json": {
                 "schema": {

@@ -17,6 +17,10 @@
 """Shared domain exceptions for the management module."""
 
 
+class DefaultBindingPrerequisiteError(Exception):
+    """Raised when a required resource for default role binding creation is missing."""
+
+
 class RequiredFieldError(Exception):
     """Raised when a required field is missing."""
 
