@@ -44,6 +44,12 @@ class ValidationError(Exception):
     pass
 
 
+class FencingTokenError(RuntimeError):
+    """Raised when another consumer holds the lock, so retrying with the same token cannot succeed."""
+
+    pass
+
+
 @dataclass(frozen=True)
 class BaseConsumerMetrics:
     """Metrics to be used by BaseRBACKafkaConsumer."""
@@ -85,7 +91,8 @@ class RetryConfig:
         - Attempt 1: 1.5s (5 * 1 * 0.3)
         - Attempt 2: 3.0s (5 * 2 * 0.3)
         - Attempt 3: 4.5s (5 * 3 * 0.3)
-        - Attempt 10+: 30s (capped)
+        - Attempt 10: 15s (5 * 10 * 0.3)
+        - Attempt 20+: 30s (capped)
         """
         # Calculate exponential backoff: backoff_factor * (attempt+1) * base_delay
         # Note: attempt starts at 0, so we add 1 to get proper delay on first retry
@@ -590,7 +597,7 @@ class BaseRBACKafkaConsumer[BatchData](abc.ABC):
         self.readiness_file = Path("/tmp/kubernetes-readiness")
         self.is_healthy = False
         self.is_consuming = False
-        self.is_paused_for_retry = False  # Track if consumer is paused due to max retries
+        self.is_paused_for_retry = False  # True after max retries or a lost lock: stop without committing offsets
         self.health_check_interval = health_check_interval
         self.health_check_thread: Optional[threading.Thread] = None
         self._stop_health_check = threading.Event()
@@ -763,8 +770,9 @@ class BaseRBACKafkaConsumer[BatchData](abc.ABC):
     def _process_message_with_retry(self, message: ConsumerRecord, batch_data: BatchData) -> bool:
         """Process a message with comprehensive retry logic.
 
-        Retries transient errors (network, DB, etc.) but NOT ValidationError.
+        Retries transient errors (network, DB, etc.) but NOT ValidationError or FencingTokenError.
         ValidationError indicates permanently malformed messages that won't become valid.
+        FencingTokenError indicates another consumer took the lock, so this one must stop.
 
         Args:
             message: The Kafka message
@@ -783,8 +791,9 @@ class BaseRBACKafkaConsumer[BatchData](abc.ABC):
             # Import here to avoid circular dependency
             from google.protobuf.json_format import ParseError
 
-            # ValidationError and ParseError mean bad message format - retrying won't help
-            if isinstance(exception, (ValidationError, ParseError)):
+            # ValidationError and ParseError mean bad message format, and FencingTokenError means the lock
+            # was lost - retrying won't help
+            if isinstance(exception, (ValidationError, ParseError, FencingTokenError)):
                 logger.error(
                     f"{type(exception).__name__} is non-retryable for message at partition {message.partition}, "
                     f"offset {message.offset}. Consumer will stop."
@@ -824,6 +833,12 @@ class BaseRBACKafkaConsumer[BatchData](abc.ABC):
             # Shutdown signal received - this is the ONLY case where we return False
             logger.info("Message processing interrupted by shutdown signal")
             return False
+
+        except FencingTokenError:
+            # Another consumer may own the partition now, so do not commit offsets on shutdown.
+            # The restarted pod acquires a new lock when its partition is assigned.
+            self.is_paused_for_retry = True
+            raise
 
         except RuntimeError as e:
             # Max retries exceeded - stop consumer to allow Kubernetes restart
@@ -1262,7 +1277,7 @@ class BaseRBACKafkaConsumer[BatchData](abc.ABC):
             if self.commit_config.commit_on_shutdown and self.offset_manager:
                 if self.is_paused_for_retry:
                     logger.warning(
-                        "Consumer was paused due to max retries - NOT committing offsets on shutdown. "
+                        "Consumer stopped on a failed message - NOT committing offsets on shutdown. "
                         "Message will be retried on next restart."
                     )
                 else:
@@ -1294,7 +1309,7 @@ class BaseRBACKafkaConsumer[BatchData](abc.ABC):
         if self.commit_config.commit_on_shutdown and self.offset_manager:
             if self.is_paused_for_retry:
                 logger.warning(
-                    "Consumer was paused due to max retries - NOT committing offsets on stop. "
+                    "Consumer stopped on a failed message - NOT committing offsets on stop. "
                     "Message will be retried on next restart."
                 )
             else:

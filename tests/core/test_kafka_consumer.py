@@ -25,6 +25,8 @@ from pathlib import Path
 from unittest.mock import Mock, patch, MagicMock
 
 import grpc
+from google.protobuf import any_pb2
+from google.rpc import error_details_pb2, status_pb2
 from kafka.structs import TopicPartition
 
 # Ensure the rbac module can be found when running in different environments
@@ -45,7 +47,7 @@ else:
     if str(project_root) not in sys.path:
         sys.path.insert(1, str(project_root))
 
-from core.base_consumer import RebalanceListener
+from core.base_consumer import FencingTokenError, RebalanceListener
 from core.kafka_consumer import (
     DebeziumMessage,
     MessageValidator,
@@ -1514,16 +1516,18 @@ class MockRpcError(grpc.RpcError, Exception):
     allowing proper exception handling without requiring a real gRPC connection.
     """
 
-    def __init__(self, code_value, details_text="Mock error"):
+    def __init__(self, code_value, details_text="Mock error", reason=None):
         """Initialize mock RPC error.
 
         Args:
             code_value: The gRPC status code (e.g., grpc.StatusCode.UNAVAILABLE)
             details_text: Human-readable error details
+            reason: Optional ErrorInfo reason, attached the way a real server sends it
         """
         super().__init__(details_text)
         self._code = code_value
         self._details = details_text
+        self._reason = reason
 
     def code(self):
         """Return the gRPC status code."""
@@ -1533,18 +1537,28 @@ class MockRpcError(grpc.RpcError, Exception):
         """Return the error details string."""
         return self._details
 
+    def trailing_metadata(self):
+        """Return the rich error status, if this error has a reason."""
+        if self._reason is None:
+            return ()
+        detail = any_pb2.Any()
+        detail.Pack(error_details_pb2.ErrorInfo(reason=self._reason))
+        status = status_pb2.Status(code=self._code.value[0], message=self._details, details=[detail])
+        return (("grpc-status-details-bin", status.SerializeToString()),)
 
-def create_mock_grpc_error(code, details="Mock error"):
+
+def create_mock_grpc_error(code, details="Mock error", reason=None):
     """Create a proper mock grpc.RpcError for testing.
 
     Args:
         code: The gRPC status code
         details: Human-readable error message
+        reason: Optional ErrorInfo reason
 
     Returns:
         MockRpcError instance
     """
-    return MockRpcError(code, details)
+    return MockRpcError(code, details, reason)
 
 
 @override_settings(RBAC_KAFKA_CONSUMER_TOPIC="test-topic")
@@ -2137,9 +2151,6 @@ class FencingTokenErrorHandlingTests(TestCase):
         mock_delete_response.consistency_token.token = None
         mock_delete.return_value = mock_delete_response
 
-        # Mock write to raise UNAVAILABLE (retriable error)
-        mock_write.side_effect = create_mock_grpc_error(grpc.StatusCode.UNAVAILABLE, "Service unavailable")
-
         # Process message
         debezium_msg = DebeziumMessage(
             aggregatetype="relations",
@@ -2148,9 +2159,57 @@ class FencingTokenErrorHandlingTests(TestCase):
             payload=self.payload,
         )
 
-        # Should re-raise the gRPC error (not RuntimeError)
-        with self.assertRaises(grpc.RpcError):
-            self.consumer._process_relations_message(debezium_msg, 0, 0)
+        errors = {
+            "unavailable": create_mock_grpc_error(grpc.StatusCode.UNAVAILABLE, "Service unavailable"),
+            "schema mismatch": create_mock_grpc_error(
+                grpc.StatusCode.FAILED_PRECONDITION,
+                "relation/permission `t_app_res_read` not found under definition `rbac/role`",
+                reason="ERROR_REASON_UNKNOWN_RELATION_OR_PERMISSION",
+            ),
+        }
+        for name, error in errors.items():
+            with self.subTest(name):
+                mock_write.side_effect = error
+
+                # Should re-raise the gRPC error (not RuntimeError)
+                with self.assertRaises(grpc.RpcError):
+                    self.consumer._process_relations_message(debezium_msg, 0, 0)
+
+    @patch("core.kafka_consumer.inventory_api_replication.write_relationships")
+    @patch("core.kafka_consumer.inventory_api_replication.delete_relationships")
+    def test_lost_lock_stops_without_retry_or_commit(self, mock_delete, mock_write):
+        """Test that a lost lock stops the consumer at once, while a schema mismatch is still retried."""
+        self.consumer.retry_config = RetryConfig(operation_max_retries=2)
+        self.consumer._stop_health_check.wait = Mock(return_value=False)
+        message = _mock_message({"schema": {"type": "string"}, "payload": self.payload})
+
+        cases = [
+            ("ERROR_REASON_WRITE_OR_DELETE_PRECONDITION_FAILURE", FencingTokenError, 1),
+            ("ERROR_REASON_UNKNOWN_RELATION_OR_PERMISSION", RuntimeError, 3),
+        ]
+        for reason, expected_error, expected_attempts in cases:
+            with self.subTest(reason):
+                mock_write.reset_mock()
+                mock_write.side_effect = create_mock_grpc_error(grpc.StatusCode.FAILED_PRECONDITION, reason=reason)
+                self.consumer.is_paused_for_retry = False
+                self.consumer.offset_manager = Mock(commit=Mock(return_value=(True, 1)))
+
+                with (
+                    patch.object(self.consumer, "_initialize_consumer_setup"),
+                    patch.object(self.consumer, "_update_health_status"),
+                    patch.object(
+                        self.consumer,
+                        "_run_message_loop",
+                        side_effect=lambda: self.consumer._process_message_with_retry(message, batch_data=None),
+                    ),
+                    self.assertRaises(RuntimeError) as ctx,
+                ):
+                    self.consumer.start_consuming()
+
+                self.assertIs(type(ctx.exception), expected_error)
+                self.assertEqual(mock_write.call_count, expected_attempts)
+                # Offsets must not be committed on shutdown in either case
+                self.consumer.offset_manager.commit.assert_not_called()
 
 
 class SaveConsistencyTokenBestEffortTests(TestCase):

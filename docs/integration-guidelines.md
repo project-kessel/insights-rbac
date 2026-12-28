@@ -99,8 +99,9 @@ Only used for notifications. To send: `producer.send_kafka_message(topic, messag
 `RBACKafkaConsumer` is a standalone process (not part of the Django web server). Key behaviors:
 
 - Manual offset commits (at-least-once delivery), committed every N messages (`CommitConfig.commit_modulo`, default 10).
-- Fencing via Kessel lock tokens -- acquired on partition assignment, validated on every write.
-- Exponential backoff retry (`RetryConfig`) with jitter. `ValidationError` and `ParseError` are non-retryable.
+- Fencing via Kessel lock tokens -- acquired on partition assignment, validated on every write. A lost lock (`FencingTokenError`) stops the consumer at once, without retrying or committing. It never re-acquires the lock in place, because another consumer may own the partition; the restarted pod acquires a new one.
+- Kessel returns `FAILED_PRECONDITION` for a lost lock and for schema mismatches (e.g. a relation missing from the deployed SpiceDB schema). `GRPCError.is_fencing_failure` tells them apart by the error reason. Schema mismatches are retried like other gRPC errors; check the logged `reason` and `message` before suspecting the lock.
+- Exponential backoff retry (`RetryConfig`) with jitter. `ValidationError`, `ParseError` and `FencingTokenError` are non-retryable.
 - Health checks via file-based probes: `/tmp/kubernetes-liveness`, `/tmp/kubernetes-readiness`.
 - On max retries exceeded, consumer stops without committing -- Kubernetes restarts the pod.
 
