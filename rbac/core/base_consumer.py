@@ -91,7 +91,8 @@ class RetryConfig:
         - Attempt 1: 1.5s (5 * 1 * 0.3)
         - Attempt 2: 3.0s (5 * 2 * 0.3)
         - Attempt 3: 4.5s (5 * 3 * 0.3)
-        - Attempt 10+: 30s (capped)
+        - Attempt 10: 15s (5 * 10 * 0.3)
+        - Attempt 20+: 30s (capped)
         """
         # Calculate exponential backoff: backoff_factor * (attempt+1) * base_delay
         # Note: attempt starts at 0, so we add 1 to get proper delay on first retry

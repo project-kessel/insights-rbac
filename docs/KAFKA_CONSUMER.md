@@ -19,9 +19,9 @@ The consumer ensures these changes are applied in the correct order to maintain 
 ## Key Capabilities
 
 ### Reliability & Consistency
-- **No Message Loss**: Every message is processed successfully through infinite retry logic
+- **No Message Loss**: A failed message is retried and never skipped
 - **Strict Ordering**: Messages within a partition are processed sequentially
-- **Exactly-Once Processing**: Each message is processed exactly once using manual offset commits
+- **At-Least-Once Processing**: Offsets are committed manually, only after a message is processed
 - **Fault Tolerance**: Automatically recovers from temporary failures
 
 ### Production Ready
@@ -115,7 +115,7 @@ These configure connections to external systems:
 1. **Consumption**: Consumer reads messages from Kafka topic in order
 2. **Validation**: Each message is validated for correct structure and content
 3. **Processing**: Valid messages are processed to apply relation changes
-4. **Retry Logic**: Failed messages are retried infinitely with exponential backoff
+4. **Retry Logic**: Failed messages are retried with backoff; after the last retry the consumer stops and the pod restarts
 5. **Commit**: Successfully processed messages have their Kafka offset committed
 
 ### Message Types & Structure
@@ -240,41 +240,29 @@ readinessProbe:
 
 The consumer is designed for maximum reliability and data consistency in production environments.
 
-### Infinite Retry Logic
+### Retry Logic
 
-The consumer never skips messages. If processing fails, it will retry infinitely until successful:
+The consumer never skips a failed message. It retries, and if the message still fails it stops without committing the offset. Kubernetes restarts the pod, which reads the same message again:
 
-- **Exponential Backoff**: Delays start at 1 second and increase up to 5 minutes
+- **Backoff**: Delays start at 1.5 seconds and grow by 1.5 seconds per attempt, capped at 30 seconds
 - **Jitter**: Random delays prevent thundering herd problems
+- **Retry Limit**: 10 retries by default (`RetryConfig.operation_max_retries`), about 90 seconds in total
 - **Graceful Shutdown**: Retries can be interrupted for deployments
-
-### Retry Behavior
-
-When a message fails to process, the consumer follows this pattern:
-
-| Attempt | Delay | Total Time | Status |
-|---------|-------|------------|--------|
-| 1       | 1s    | 1s         | First retry |
-| 2       | 2s    | 3s         | Exponential backoff |
-| 3       | 4s    | 7s         | Continues |
-| 5       | 16s   | 31s        | Still trying |
-| 10      | 5m    | ~17m       | Max delay reached |
-| ∞       | 5m    | Forever    | Until success |
 
 ### Message Ordering Guarantees
 
 - **Sequential Processing**: Messages within a partition are processed one at a time
 - **No Skipping**: Failed messages block subsequent messages until resolved
-- **Exactly-Once**: Each message is processed exactly once using manual offset commits
+- **At-Least-Once**: Offsets are committed manually after processing, so a restart can process a message again
 - **Resumable**: Consumer restarts resume from the last successfully processed message
 
 ### Error Classification
 
 The consumer handles different types of errors appropriately:
 
-- **Transient Errors** (network timeouts, database locks): Retry infinitely
-- **Logic Errors** (validation failures, processing bugs): Retry infinitely
-- **Permanent Errors** (malformed JSON): Skip and log (rare)
+- **Transient Errors** (network timeouts, database locks, other gRPC errors): Retry up to the limit, then stop
+- **Permanent Errors** (the message is not valid JSON, or required fields are missing): Stop at once, without retrying. The exception is a `payload` string that is not valid JSON: it is retried up to the limit first
+- **Lost Lock** (another consumer took the partition): Stop at once, without retrying or committing
 - **Shutdown Signals**: Stop gracefully and resume on restart
 
 ### Data Consistency Benefits
