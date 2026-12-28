@@ -398,6 +398,7 @@ See `deploy/rbac-clowdapp.yml` for complete deployment configuration.
 | Consumer won't start | Pod crashes on startup | Check `KAFKA_ENABLED=true` and topic configuration |
 | No messages processed | Zero processing rate | Verify Kafka connectivity and topic exists |
 | High retry rate | Many retry attempts | Check downstream services (database, APIs) |
+| `FAILED_PRECONDITION` from Kessel | Lost lock or schema mismatch | Read the logged `reason`. `ERROR_REASON_UNKNOWN_RELATION_OR_PERMISSION` means the deployed SpiceDB schema lacks the relation named in the message. `ERROR_REASON_WRITE_OR_DELETE_PRECONDITION_FAILURE` means another consumer took the lock |
 | Validation failures | Validation error metrics | Review message structure and format |
 
 ### Debug Mode

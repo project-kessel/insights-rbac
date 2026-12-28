@@ -41,6 +41,9 @@ from management.utils import create_client_channel_inventory, get_inventory_auth
 
 logger = logging.getLogger(__name__)  # pylint: disable=invalid-name
 
+# The reason SpiceDB gives when a write is rejected because its fencing token is no longer current.
+FENCING_FAILURE_REASON = "ERROR_REASON_WRITE_OR_DELETE_PRECONDITION_FAILURE"
+
 
 def execute_grpc_call(operation_name, grpc_callable, fencing_check=None, log_context=None):
     """Execute a gRPC call with standardized error handling.
@@ -62,8 +65,7 @@ def execute_grpc_call(operation_name, grpc_callable, fencing_check=None, log_con
     except grpc.RpcError as err:
         error = GRPCError(err)
 
-        # Check for invalid fencing token (FAILED_PRECONDITION)
-        if err.code() == grpc.StatusCode.FAILED_PRECONDITION:
+        if error.is_fencing_failure:
             logger.error(
                 f"Invalid fencing token during {operation_name} - partition reassigned. "
                 f"Lock ID: {fencing_check.lock_id if fencing_check else 'N/A'}, "
@@ -72,7 +74,10 @@ def execute_grpc_call(operation_name, grpc_callable, fencing_check=None, log_con
             )
         else:
             # Build error message with context
-            error_msg = f"Failed to {operation_name}: " f"error code {error.code}, reason {error.reason}"
+            error_msg = (
+                f"Failed to {operation_name}: "
+                f"error code {error.code}, reason {error.reason}, message {error.message}"
+            )
 
             if log_context:
                 context_str = ", ".join(f"{k}: {v}" for k, v in log_context.items())
@@ -338,3 +343,16 @@ class GRPCError:
                 self.metadata = dict(info.metadata)
         except Exception as e:
             logger.debug(f"Could not extract error details: {e}")
+
+    @property
+    def is_fencing_failure(self) -> bool:
+        """Whether the write was rejected because another consumer has taken the lock.
+
+        SpiceDB also returns FAILED_PRECONDITION for schema mismatches, such as a relation it does not know, so the
+        code alone is not enough. Without a reason, assume the lock was lost: that is the safe choice.
+        """
+        return self.code == grpc.StatusCode.FAILED_PRECONDITION and self.reason in (
+            FENCING_FAILURE_REASON,
+            "unknown",
+            "",
+        )

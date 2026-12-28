@@ -19,7 +19,10 @@
 
 from unittest.mock import MagicMock, patch
 
+import grpc
 from django.test import TestCase
+from google.protobuf import any_pb2
+from google.rpc import error_details_pb2, status_pb2
 
 from management.inventory_replicator.inventory_api_replicator import InventoryApiReplicator
 from management.inventory_replicator.types import ObjectReference, ObjectType, RelationTuple, SubjectReference
@@ -34,6 +37,33 @@ def make_relation_tuple():
             subject=ObjectReference(type=ObjectType(namespace="rbac", name="principal"), id="user-1")
         ),
     )
+
+
+class FailedPreconditionError(grpc.RpcError):
+    """A FAILED_PRECONDITION error, optionally with the reason a real server attaches."""
+
+    def __init__(self, message, reason=None):
+        """Store the message and reason."""
+        super().__init__(message)
+        self._message = message
+        self._reason = reason
+
+    def code(self):
+        """Return the gRPC status code."""
+        return grpc.StatusCode.FAILED_PRECONDITION
+
+    def details(self):
+        """Return the error message."""
+        return self._message
+
+    def trailing_metadata(self):
+        """Return the rich error status, if this error has a reason."""
+        if self._reason is None:
+            return ()
+        detail = any_pb2.Any()
+        detail.Pack(error_details_pb2.ErrorInfo(reason=self._reason))
+        status = status_pb2.Status(code=self.code().value[0], message=self._message, details=[detail])
+        return (("grpc-status-details-bin", status.SerializeToString()),)
 
 
 class InventoryApiReplicatorTests(TestCase):
@@ -92,3 +122,30 @@ class InventoryApiReplicatorTests(TestCase):
         self.assertEqual(len(tuples), 2)
         self.assertEqual(tuples[0], relation_tuple.as_message())
         self.assertEqual(tuples[1], protobuf_relationship)
+
+    @patch("management.inventory_replicator.inventory_api_replicator.logger")
+    @patch("management.inventory_replicator.inventory_api_replicator.tuple_service_pb2_grpc.KesselTupleServiceStub")
+    @patch("management.inventory_replicator.inventory_api_replicator.create_client_channel_inventory")
+    @patch("management.inventory_replicator.inventory_api_replicator.get_inventory_auth_metadata", return_value=[])
+    def test_failed_precondition_is_logged_with_its_real_cause(
+        self, mock_auth_metadata, mock_create_channel, mock_stub_class, mock_logger
+    ):
+        """Only a lost lock is reported as an invalid fencing token; a schema mismatch names the missing relation."""
+        lost_lock = "unable to satisfy write precondition"
+        unknown_relation = "relation/permission `t_app_res_read` not found under definition `rbac/role`"
+        cases = [
+            (FailedPreconditionError(lost_lock, "ERROR_REASON_WRITE_OR_DELETE_PRECONDITION_FAILURE"), True),
+            (FailedPreconditionError(lost_lock), True),
+            (FailedPreconditionError(unknown_relation, "ERROR_REASON_UNKNOWN_RELATION_OR_PERMISSION"), False),
+        ]
+        for error, is_lost_lock in cases:
+            with self.subTest(message=error.details(), is_lost_lock=is_lost_lock):
+                mock_logger.reset_mock()
+                mock_stub_class.return_value.CreateTuples.side_effect = error
+
+                with self.assertRaises(grpc.RpcError):
+                    InventoryApiReplicator().write_relationships([make_relation_tuple()])
+
+                logged = mock_logger.error.call_args.args[0]
+                self.assertEqual("Invalid fencing token" in logged, is_lost_lock)
+                self.assertIn(error.details(), logged)

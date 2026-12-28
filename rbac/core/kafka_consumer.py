@@ -29,6 +29,7 @@ import grpc
 from core.base_consumer import (
     BaseRBACKafkaConsumer,
     CommitConfig,
+    FencingTokenError,
     RetryConfig,
     ValidationError,
     make_consumer_metrics,
@@ -41,7 +42,7 @@ from internal.migration_coordination import notify_migration_batch_completion
 from kafka import TopicPartition
 from kafka.consumer.fetcher import ConsumerRecord
 from kessel.inventory.v1beta2 import relationship_pb2
-from management.inventory_replicator.inventory_api_replicator import InventoryApiReplicator
+from management.inventory_replicator.inventory_api_replicator import GRPCError, InventoryApiReplicator
 from prometheus_client import Counter, Histogram
 
 from api.models import Tenant
@@ -870,7 +871,8 @@ class RBACKafkaConsumer(BaseRBACKafkaConsumer[None]):
             raise
         except grpc.RpcError as e:
             # Handle gRPC errors specially to check for invalid fencing tokens
-            if e.code() == grpc.StatusCode.FAILED_PRECONDITION:
+            error = GRPCError(e)
+            if error.is_fencing_failure:
                 error_msg = (
                     f"Fencing token validation failed - partition reassigned. "
                     f"Lock ID: {self.lock_id}, Token: {self.lock_token}. "
@@ -879,10 +881,10 @@ class RBACKafkaConsumer(BaseRBACKafkaConsumer[None]):
                 )
                 logger.error(error_msg)
                 self.metrics.messages_processed_total.labels(message_type="relations", status="fencing_failed").inc()
-                raise RuntimeError(error_msg) from e
+                raise FencingTokenError(error_msg) from e
             else:
                 logger.error(
-                    f"gRPC error processing relations message: {e.code()}: {e.details()} "
+                    f"gRPC error processing relations message: {error.code}, reason {error.reason}: {error.message} "
                     f"(partition: {message_partition}, offset: {message_offset})"
                 )
                 self.metrics.messages_processed_total.labels(message_type="relations", status="grpc_error").inc()
