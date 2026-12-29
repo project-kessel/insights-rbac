@@ -6,10 +6,10 @@
     "node": ">=20.0.0"
   },
   "peerDependencies": {
-    "@typespec/compiler": "1.18.0"
+    "@typespec/compiler": "1.19.0"
   },
   "devDependencies": {
-    "@typespec/compiler": "1.18.0"
+    "@typespec/compiler": "1.19.0"
   },
   "private": true,
   "dependencies": {
@@ -19,7 +19,7 @@
     "@typespec/openapi3": "^1.11.0",
     "@typespec/rest": "^0.88.0",
     "@typespec/versioning": "^0.88.0",
-    "tar": "^8.0.0"
+    "tar": "^8.2.3"
   },
   "overrides": {
     "undici": "8.13.1"
