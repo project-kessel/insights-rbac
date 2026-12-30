@@ -1,13 +1,18 @@
 # .coveragerc to control coverage.py
 [run]
 branch = True
-omit =
-  */migrations/*
-
-[paths]
 source = rbac
+# Tests run in worker processes (--parallel). Each one writes its own data file,
+# and "coverage combine" merges them before the report.
+concurrency = multiprocessing,thread
+parallel = True
+omit =
+  # Django migrations only: rbac/internal/migrations/ holds application code.
+  */migrations/0*
 
 [report]
+# Also report untested files in directories without __init__.py.
+include_namespace_packages = True
 # Regexes for lines to exclude from consideration
 ignore_errors = True
 sort = Cover
