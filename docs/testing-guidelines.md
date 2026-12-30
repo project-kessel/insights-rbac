@@ -28,7 +28,7 @@ pipenv run tox -r -e py312-profile
 pipenv run tox -r -e lint
 ```
 
-Both `py312` and `py312-fast` run with `--failfast`. The `py312` env uses `--parallel 4` (4 workers) and collects branch coverage (omits migrations). The `py312-fast` env uses `--parallel` (auto worker count) and skips coverage.
+Both `py312` and `py312-fast` run with `--failfast`. The `py312` env uses `--parallel 4` (4 workers) and collects branch coverage (omits Django migrations). The `py312-fast` env uses `--parallel` (auto worker count) and skips coverage.
 
 ## Test Base Classes
 
@@ -255,8 +255,10 @@ Shared test utilities go in `tests/v2_util.py` (v2 bootstrapping), `tests/util/`
 ## Coverage
 
 Coverage is configured in `.coveragerc`:
+- Measures `rbac/` only, including files that no test imports
+- Measures the parallel test workers: each worker writes its own data file, and `coverage combine` merges them before the report. To run it by hand, use `coverage erase`, `coverage run`, `coverage combine`, then `coverage report`
 - Branch coverage enabled
-- Migrations excluded
+- Django migrations excluded (`*/migrations/0*`). `rbac/internal/migrations/` is application code, so it is measured
 - Report sorted by coverage percentage, skips fully-covered and empty files
 - Lines excluded: `pragma: no cover`, `__repr__`, `raise NotImplementedError`, `if __name__`
 
