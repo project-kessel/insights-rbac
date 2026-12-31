@@ -111,11 +111,13 @@ Set `ATOMIC_RETRY_DISABLED=True` in test settings to skip `pgtransaction` wrappe
 |---|---|---|
 | `cross_account_cleanup` | Daily at midnight | Expire cross-account requests |
 | `run_redis_cache_health` | Every 30 seconds | Toggle caching on Redis failure |
+| `send_rh_notifications_in_worker` | Every 60 seconds (when `NOTIFICATIONS_RH_ENABLED=True`) | Send queued Red Hat notifications |
 
 ### Task Guidelines
 
 - All tasks are `@shared_task` (not bound to the app instance) for testability.
 - Heavy data operations (migration, orphan cleanup) accept kwargs to control scope (e.g., `tenant_limit`, `binding_uuids`, `dry_run`).
+- Tasks that catch their own errors must report the outcome for the metrics. See [Task run metrics](integration-guidelines.md#task-run-metrics).
 - Never do cache writes inside Celery tasks that also modify the DB -- signals handle cache invalidation automatically.
 
 ## Pagination

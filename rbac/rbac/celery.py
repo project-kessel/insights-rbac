@@ -30,6 +30,8 @@ from celery.signals import worker_ready, worker_shutdown
 from django.conf import settings
 from prometheus_client import CollectorRegistry, multiprocess, start_http_server
 
+from rbac.celery_metrics import init_task_metrics
+
 logger = logging.getLogger(__name__)
 
 # set the default Django settings module for the 'celery' program.
@@ -92,6 +94,8 @@ app.autodiscover_tasks()
 @worker_ready.connect
 def start_metrics_server(sender=None, **kwargs):
     """Start the metrics server."""
+    init_task_metrics(name for name in app.tasks if not name.startswith("celery."))
+
     registry = CollectorRegistry()
     multiprocess.MultiProcessCollector(registry)
     metrics_port = LoadedConfig.metricsPort or 9000
