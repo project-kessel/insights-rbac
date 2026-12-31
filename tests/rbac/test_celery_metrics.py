@@ -21,7 +21,7 @@ from unittest.mock import patch
 from billiard.exceptions import WorkerLostError
 from celery import shared_task
 from celery.signals import task_failure
-from django.test import SimpleTestCase
+from django.test import SimpleTestCase, override_settings
 from prometheus_client import REGISTRY
 from tests.celery_util import recorded_outcomes, runs_by_outcome
 
@@ -131,3 +131,87 @@ class StartMetricsServerTests(SimpleTestCase):
                     self.assertEqual(
                         REGISTRY.get_sample_value("rbac_celery_task_runs_total", {"task": task, "status": outcome}), 0
                     )
+
+
+class RedisCacheHealthOutcomeTests(SimpleTestCase):
+    """Test that the Redis health task reports the errors that the cache catches."""
+
+    TASK = "management.tasks.run_redis_cache_health"
+
+    @patch("management.health.healthcheck.time.sleep")
+    def test_outcome_follows_the_health_check(self, _sleep):
+        """An unreachable cache is a failed run; redis_health_check returns None after an error."""
+        for healthy, expected in ((True, {"success": 1}), (False, {"failed": 1}), (None, {"failed": 1})):
+            with (
+                self.subTest(healthy=healthy),
+                patch("management.cache.BasicCache.redis_health_check", return_value=healthy),
+            ):
+                self.assertEqual(recorded_outcomes(self.TASK), expected)
+
+
+@override_settings(DR_RELATIONS_RECONCILE_ENABLED=True, KAFKA_ENABLED=True, RBAC_KAFKA_CONSUMER_TOPIC="topic")
+class RelationsRecoveryOutcomeTests(SimpleTestCase):
+    """Test the outcome of the disaster recovery task for relations."""
+
+    TASK = "management.tasks.run_disaster_recovery_reconcile"
+
+    def test_outcome_follows_the_result(self):
+        """The task returns its errors, which Celery sees as a success."""
+        for name, reconcile, expected in (
+            ("reconciled", {"return_value": {"errors": 0}}, {"success": 1}),
+            ("some writes failed", {"return_value": {"errors": 1}}, {"failed": 1}),
+            ("error", {"side_effect": RuntimeError("Kafka unavailable")}, {"failed": 1}),
+        ):
+            with self.subTest(name), patch("management.disaster_recovery.service.reconcile", **reconcile):
+                self.assertEqual(recorded_outcomes(self.TASK, restore_timestamp_ms=0), expected)
+
+    def test_run_stopped_by_a_setting_is_skipped(self):
+        """A recovery that never started is not a success."""
+        for setting in ("DR_RELATIONS_RECONCILE_ENABLED", "KAFKA_ENABLED", "RBAC_KAFKA_CONSUMER_TOPIC"):
+            with self.subTest(setting), override_settings(**{setting: None}):
+                self.assertEqual(recorded_outcomes(self.TASK, restore_timestamp_ms=0), {"skipped": 1})
+
+
+@override_settings(DR_WORKSPACE_RECONCILE_ENABLED=True)
+@patch("core.kafka_dr.read_events_by_timestamp", return_value=[])
+class WorkspaceRecoveryOutcomeTests(SimpleTestCase):
+    """Test the outcome of the disaster recovery task for workspaces."""
+
+    TASK = "management.tasks.recover_workspace_events_in_worker"
+    RESTORED_AT = "2026-05-28T10:00:00Z"
+
+    def test_outcome_follows_the_error_count(self, _read):
+        """Errors of single events are only visible in the returned statistics."""
+        for errors, expected in ((0, {"success": 1}), (1, {"failed": 1})):
+            with (
+                self.subTest(errors=errors),
+                patch(
+                    "management.workspace.dr_recovery.generate_corrective_workspace_events",
+                    return_value={"errors": errors},
+                ),
+            ):
+                self.assertEqual(recorded_outcomes(self.TASK, self.RESTORED_AT), expected)
+
+    def test_run_that_never_started_is_skipped(self, _read):
+        """The flag and the lock both stop the task before it does any work."""
+        with self.subTest("disabled"), override_settings(DR_WORKSPACE_RECONCILE_ENABLED=False):
+            self.assertEqual(recorded_outcomes(self.TASK, self.RESTORED_AT), {"skipped": 1})
+        with self.subTest("already running"), patch("django.core.cache.cache.add", return_value=False):
+            self.assertEqual(recorded_outcomes(self.TASK, self.RESTORED_AT), {"skipped": 1})
+
+
+class TenantOrphanCleanupOutcomeTests(SimpleTestCase):
+    """Test the outcome of the orphan binding cleanup for one tenant."""
+
+    TASK = "management.tasks.cleanup_tenant_orphan_bindings_in_worker"
+
+    def test_outcome_follows_the_result(self):
+        """The cleanup returns its error instead of raising it."""
+        for result, expected in (({"cleanup": {}}, {"success": 1}), ({"error": "boom"}, {"failed": 1})):
+            with (
+                self.subTest(result=result),
+                patch(
+                    "internal.migrations.remove_orphan_relations.cleanup_tenant_orphan_bindings", return_value=result
+                ),
+            ):
+                self.assertEqual(recorded_outcomes(self.TASK, org_id="1"), expected)

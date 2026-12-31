@@ -257,6 +257,8 @@ Worker starts a Prometheus metrics server on Clowder's `metricsPort` (default 90
 - Not counted: attempts that end in a Celery retry and runs stopped with `revoke(terminate=True)`. No task uses either today.
 - **A task that catches its own errors must call `report_task_outcome(TaskOutcome.FAILED)`.** Celery only sees that the task returned, so the run would otherwise count as a success.
 - Report `TaskOutcome.SKIPPED` when a run did no work because of a flag, a lock or a delay. Skipped runs do not update the last success time, so they cannot hide a job that keeps failing.
+- The parity tasks count as `failed` when any check fails, because an unreachable Kessel can look like a mismatch.
+- Known gap: `migrate_binding_scope_in_worker` and `migrate_role_scope_if_changed_in_worker` only log the errors of single roles, groups and requests, so such a run still counts as a success.
 - The run counters and the durations of all tasks start at 0 with the worker. The last success gauge only appears after the first success of a worker pod, so base alerts for overdue jobs on the counter.
 - Manually started runs count too. Labels hold task names only: never add tenant or user data.
 

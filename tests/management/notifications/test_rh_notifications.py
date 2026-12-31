@@ -49,6 +49,7 @@ from management.tasks import (
     _try_rh_notifications_lock,
     send_rh_notifications_in_worker,
 )
+from tests.celery_util import recorded_outcomes
 from tests.core.test_kafka import copy_call_args
 from tests.identity_request import IdentityRequest
 from tests.management.notifications.utils import collected_rh_events
@@ -59,6 +60,7 @@ NOTIFY = "management.notifications.notification_handlers.notify"
 NOTIFY_WITH_FUTURE = "management.notifications.notification_handlers.notify_with_future"
 PRODUCER = "management.notifications.notification_handlers.noto_producer"
 QUIET_WINDOW = "management.tasks._in_rh_notifications_quiet_window"
+SEND_TASK = "management.tasks.send_rh_notifications_in_worker"
 
 
 def utc(hour, minute=0, second=0):
@@ -1119,6 +1121,53 @@ class SendRhNotificationsTaskTests(IdentityRequest):
 
         self.assertEqual(list(RhNotificationDelivery.objects.values_list("id", flat=True)), [recent.id])
         self.assertFalse(RhNotificationEvent.objects.exists())
+
+    def test_metrics_count_a_caught_send_error_as_failed(self):
+        """Every way a batch can fail is recorded, although the task keeps its retry state and does not raise."""
+        failures = {
+            "enqueue": lambda: setattr(self.notify, "side_effect", KafkaError("broker unavailable")),
+            "flush": lambda: setattr(
+                self.producer.get_producer.return_value.flush, "side_effect", KafkaTimeoutError("flush timed out")
+            ),
+            "acknowledge": lambda: setattr(self.notify.return_value.get, "side_effect", KafkaError("rejected")),
+        }
+        for name, fail in failures.items():
+            with self.subTest(name):
+                RhNotificationDelivery.objects.all().delete()
+                self.notify.reset_mock(side_effect=True)
+                self.producer.reset_mock(side_effect=True)
+                queue_settled_events("a")
+                fail()
+
+                self.assertEqual(recorded_outcomes(SEND_TASK), {"failed": 1})
+                self.assertEqual(RhNotificationDelivery.objects.get().failed_attempts, 1)
+
+    def test_metrics_do_not_count_the_retry_delay_as_success(self):
+        """Runs that wait for the next retry are skipped, so they cannot hide a delivery that keeps failing."""
+        queue_settled_events("a")
+        self.notify.side_effect = KafkaError("broker unavailable")
+        self.assertEqual(recorded_outcomes(SEND_TASK), {"failed": 1})
+        self.assertEqual(recorded_outcomes(SEND_TASK), {"skipped": 1})
+
+    def test_metrics_count_runs_without_work_as_skipped(self):
+        """Runs stopped by a flag, the quiet window or the lock are not successes."""
+        with self.subTest("disabled"), override_settings(NOTIFICATIONS_RH_ENABLED=False):
+            self.assertEqual(recorded_outcomes(SEND_TASK), {"skipped": 1})
+        with self.subTest("quiet window"), patch(QUIET_WINDOW, return_value=True):
+            self.assertEqual(recorded_outcomes(SEND_TASK), {"skipped": 1})
+        with self.subTest("lock held"), patch("management.tasks._try_rh_notifications_lock", return_value=False):
+            self.assertEqual(recorded_outcomes(SEND_TASK), {"skipped": 1})
+        with self.subTest("quiet window starts before the first send"):
+            queue_settled_events("a")
+            self.quiet.side_effect = [False, True]
+            self.assertEqual(recorded_outcomes(SEND_TASK), {"skipped": 1})
+
+    def test_metrics_count_idle_and_sending_runs_as_success(self):
+        """An empty queue is healthy, and so is a sent batch."""
+        self.assertEqual(recorded_outcomes(SEND_TASK), {"success": 1})
+        queue_settled_events("a")
+        self.assertEqual(recorded_outcomes(SEND_TASK), {"success": 1})
+        self.assertEqual(len(self.sent_org_ids()), 5)
 
 
 class RhNotificationsLockTests(IdentityRequest):

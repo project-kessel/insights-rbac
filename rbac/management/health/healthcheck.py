@@ -25,8 +25,8 @@ logger = logging.getLogger(__name__)  # pylint: disable=invalid-name
 
 
 def redis_health():
-    """Check health of redis cache."""
+    """Check health of redis cache. Return whether it is reachable."""
     time.sleep(10)
 
     redis_cache = BasicCache()
-    redis_cache.redis_health_check()
+    return bool(redis_cache.redis_health_check())

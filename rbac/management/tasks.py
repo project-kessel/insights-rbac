@@ -30,6 +30,8 @@ from django.db import connection, transaction
 from django.db.models import Max
 from django.utils import timezone
 
+from rbac.celery_metrics import TaskOutcome, report_task_outcome
+
 logger = logging.getLogger(__name__)
 
 
@@ -265,7 +267,11 @@ def _send_rh_notifications_batch(delivery, now):
 
     if not reached_quiet_window or sent_any:
         delivery.last_batch_at = now
+    else:
+        report_task_outcome(TaskOutcome.SKIPPED)
     if send_failed:
+        # Not raised: that would roll back the cursor and the retry state saved below.
+        report_task_outcome(TaskOutcome.FAILED)
         delivery.failed_attempts = min(delivery.failed_attempts + 1, 32767)
         if delivery.failed_attempts >= RH_NOTIFICATIONS_ERROR_LOG_THRESHOLD:
             logger.error(
@@ -321,15 +327,18 @@ def send_rh_notifications_in_worker():
 
     if not (settings.KAFKA_ENABLED and settings.NOTIFICATIONS_ENABLED and settings.NOTIFICATIONS_RH_ENABLED):
         logger.info("RH notifications are disabled (KAFKA_ENABLED or notification flags), skipping.")
+        report_task_outcome(TaskOutcome.SKIPPED)
         return
     now = timezone.now()
     if _in_rh_notifications_quiet_window(now):
         logger.info("RH notifications quiet window is active, skipping this run.")
+        report_task_outcome(TaskOutcome.SKIPPED)
         return
 
     with transaction.atomic():
         if not _try_rh_notifications_lock():
             logger.info("Another RH notifications run is in progress, skipping.")
+            report_task_outcome(TaskOutcome.SKIPPED)
             return
 
         RhNotificationDelivery.objects.filter(
@@ -354,6 +363,7 @@ def send_rh_notifications_in_worker():
         retry_delay = _rh_notifications_retry_delay_seconds(delivery.failed_attempts if delivery else 0)
         if last_batch_at and (now - last_batch_at).total_seconds() < retry_delay:
             logger.info("The previous RH notification batch is within its %d-second spacing, skipping.", retry_delay)
+            report_task_outcome(TaskOutcome.SKIPPED)
             return
 
         delivery = delivery or _start_rh_notifications_delivery(now)
@@ -378,7 +388,8 @@ def run_redis_cache_health():
     """Celery task to check health of redis cache."""
     from management.health.healthcheck import redis_health
 
-    redis_health()
+    if not redis_health():
+        report_task_outcome(TaskOutcome.FAILED)
 
 
 @shared_task
@@ -512,6 +523,8 @@ def cleanup_tenant_orphan_bindings_in_worker(org_id, dry_run=False):
         from internal.migrations.remove_orphan_relations import cleanup_tenant_orphan_bindings
 
         result = cleanup_tenant_orphan_bindings(org_id=org_id, dry_run=dry_run)
+        if "error" in result:
+            report_task_outcome(TaskOutcome.FAILED)
         # Admin action - SEC-MON-REQ-1 compliance (EOI-3 admin_action, EOI-1 pii_manipulation)
         logger.info(
             "Orphan binding cleanup task completed",
@@ -824,6 +837,9 @@ def run_parity_access_checks_in_worker(
         tenant_sample_size=tenant_sample_size,
         principal_sample_size=principal_sample_size,
     )
+    # The checker catches its errors, and an unreachable Kessel looks like a mismatch.
+    if result.errors or result.checks_failed or not result.checks_passed:
+        report_task_outcome(TaskOutcome.FAILED)
 
     return {
         "tenants_checked": result.tenants_checked,
@@ -853,6 +869,7 @@ def run_kessel_parity_checks_in_worker(org_ids=None):
     if org_ids is None:
         # Scheduled cron path: respect PARITY_CHECK_ENABLED gate
         if not getattr(settings, "PARITY_CHECK_ENABLED", False):
+            report_task_outcome(TaskOutcome.SKIPPED)
             return {"message": "Parity checks disabled"}
 
         org_ids_str = settings.PARITY_CHECK_ORG_IDS
@@ -866,6 +883,7 @@ def run_kessel_parity_checks_in_worker(org_ids=None):
 
     if not org_ids:
         logger.info("[PCH] PARITY_CHECK_ORG_IDS not configured, skipping parity checks")
+        report_task_outcome(TaskOutcome.SKIPPED)
         return {"message": "No org_ids configured"}
 
     logger.info(f"[PCH] Starting Kessel parity checks for {len(org_ids)} org(s): {org_ids}")
@@ -1282,6 +1300,9 @@ def run_kessel_parity_checks_in_worker(org_ids=None):
         f" ({stats['total_seeded_roles_checked']} roles)"
     )
 
+    if not seeded_hierarchy_passed or stats["passed_tenants"] != len(org_ids):
+        report_task_outcome(TaskOutcome.FAILED)
+
     stats["timing"] = timing_stats
     return stats
 
@@ -1310,12 +1331,14 @@ def recover_workspace_events_in_worker(
         dict: Summary statistics of corrective events generated.
     """
     if not getattr(settings, "DR_WORKSPACE_RECONCILE_ENABLED", False):
+        report_task_outcome(TaskOutcome.SKIPPED)
         return {"message": "DR recovery disabled (DR_WORKSPACE_RECONCILE_ENABLED=False)"}
 
     from django.core.cache import cache
 
     lock_key = "dr_workspace_recovery_lock"
     if not cache.add(lock_key, "running", timeout=3600):
+        report_task_outcome(TaskOutcome.SKIPPED)
         return {"message": "A workspace DR recovery task is already in progress"}
 
     start = time.monotonic()
@@ -1360,6 +1383,8 @@ def recover_workspace_events_in_worker(
         logger.info("Read %d Kafka events from topic %s", len(kafka_events), topic)
 
         stats = generate_corrective_workspace_events(kafka_events, dry_run=dry_run)
+        if stats["errors"]:
+            report_task_outcome(TaskOutcome.FAILED)
 
         elapsed = time.monotonic() - start
         result = dict(stats)
@@ -1401,25 +1426,32 @@ def run_disaster_recovery_reconcile(
         dict: Summary with counts of corrective actions taken.
     """
     if not getattr(settings, "DR_RELATIONS_RECONCILE_ENABLED", False):
+        report_task_outcome(TaskOutcome.SKIPPED)
         return {"message": "Disaster recovery reconciliation is disabled"}
 
     if not getattr(settings, "KAFKA_ENABLED", False):
+        report_task_outcome(TaskOutcome.SKIPPED)
         return {"message": "Disaster recovery reconciliation requires Kafka (KAFKA_ENABLED=False)"}
 
     if not getattr(settings, "RBAC_KAFKA_CONSUMER_TOPIC", None):
+        report_task_outcome(TaskOutcome.SKIPPED)
         return {"message": "Disaster recovery reconciliation requires RBAC_KAFKA_CONSUMER_TOPIC to be configured"}
 
     try:
         from management.disaster_recovery.service import reconcile
 
-        return reconcile(
+        result = reconcile(
             restore_timestamp_ms=restore_timestamp_ms,
             buffer_seconds=buffer_seconds,
             end_timestamp_ms=end_timestamp_ms,
             dry_run=dry_run,
         )
+        if result["errors"]:
+            report_task_outcome(TaskOutcome.FAILED)
+        return result
     except Exception as e:
         logger.exception("Disaster recovery reconciliation failed")
+        report_task_outcome(TaskOutcome.FAILED)
         return {
             "status": "failed",
             "error": str(e),
