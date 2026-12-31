@@ -30,7 +30,7 @@ from celery.signals import worker_ready, worker_shutdown
 from django.conf import settings
 from prometheus_client import CollectorRegistry, multiprocess, start_http_server
 
-logger = logging.getLogger("__name__")
+logger = logging.getLogger(__name__)
 
 # set the default Django settings module for the 'celery' program.
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "rbac.settings")
