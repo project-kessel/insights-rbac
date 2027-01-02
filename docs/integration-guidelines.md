@@ -241,6 +241,8 @@ Scheduled tasks in `rbac/rbac/celery.py`:
 - `run_redis_cache_health` -- every 30 seconds
 - `send_rh_notifications_in_worker` -- every 60 seconds (when `NOTIFICATIONS_RH_ENABLED=True`), see section 8
 
+The Operations Grafana dashboard shows how often each task ran and failed, and how long it took, in the Celery Tasks row.
+
 Worker starts a Prometheus metrics server on Clowder's `metricsPort` (default 9000). Failure to start metrics server exits the process.
 
 ## 10. Read-Your-Writes (Workspace Creation)
