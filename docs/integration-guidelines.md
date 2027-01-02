@@ -243,6 +243,25 @@ Scheduled tasks in `rbac/rbac/celery.py`:
 
 Worker starts a Prometheus metrics server on Clowder's `metricsPort` (default 9000). Failure to start metrics server exits the process.
 
+### Task run metrics
+
+`rbac/rbac/celery_metrics.py` records every task run through Celery signals, so new tasks are covered automatically:
+
+| Metric | Type | Labels |
+|---|---|---|
+| `rbac_celery_task_runs_total` | counter | `task`, `status` (`success`, `failed`, `skipped`) |
+| `rbac_celery_task_duration_seconds` | histogram | `task` |
+| `rbac_celery_task_last_success_timestamp_seconds` | gauge | `task` |
+
+- A raised exception and a child process that dies during a task both count as `failed`.
+- Not counted: attempts that end in a Celery retry and runs stopped with `revoke(terminate=True)`. No task uses either today.
+- **A task that catches its own errors must call `report_task_outcome(TaskOutcome.FAILED)`.** Celery only sees that the task returned, so the run would otherwise count as a success.
+- Report `TaskOutcome.SKIPPED` when a run did no work because of a flag, a lock or a delay. Skipped runs do not update the last success time, so they cannot hide a job that keeps failing.
+- The parity tasks count as `failed` when any check fails, because an unreachable Kessel can look like a mismatch.
+- Known gap: `migrate_binding_scope_in_worker` and `migrate_role_scope_if_changed_in_worker` only log the errors of single roles, groups and requests, so such a run still counts as a success.
+- The run counters and the durations of all tasks start at 0 with the worker. The last success gauge only appears after the first success of a worker pod, so base alerts for overdue jobs on the counter.
+- Manually started runs count too. Labels hold task names only: never add tenant or user data.
+
 ## 10. Read-Your-Writes (Workspace Creation)
 
 After the Kafka consumer successfully replicates a `create_workspace` event, it sends a PostgreSQL `NOTIFY` on the `READ_YOUR_WRITES_CHANNEL`. The Django request handler `LISTEN`s on this channel to block until the workspace is confirmed replicated. Best-effort -- NOTIFY failure does not fail the replication.
@@ -293,6 +312,7 @@ All external service calls are instrumented. Follow these patterns:
 - Replication latency: `rbac_replication_event_latency_seconds` (histogram with event_type label)
 - V2 API usage: `rbac_v2_api_requests_total` (counter with endpoint, method, status labels), `rbac_v2_api_request_duration_seconds` (histogram with endpoint, method labels)
 - API migration tracking: `rbac_api_migration_requests_total` (counter with api_version, client_id, user_agent, method labels)
+- Celery task runs: `rbac_celery_task_*` (see section 9)
 - JWKS retrieval retries: `rbac_jwks_request_retries_total` (counter; incremented for each transient failure retried while fetching OIDC configuration or JWKS). The Operations Grafana dashboard shows its five-minute retry rate in the IT Service row.
 
 ## 13. Clowder workload settings

@@ -19,19 +19,23 @@
 from unittest.mock import patch
 
 from django.conf import settings
-from django.test import override_settings
+from django.test import SimpleTestCase, override_settings
 from management.group.model import Group
 from management.models import CustomRoleV2, Permission
+from management.parity_check import ParityJobResult
 from management.principal.model import Principal
 from management.tasks import run_kessel_parity_checks_in_worker
 from management.tenant_mapping.model import TenantMapping
 from management.workspace.model import Workspace
+from tests.celery_util import recorded_outcomes
 from tests.identity_request import IdentityRequest
 from tests.v2_util import bootstrap_tenant_for_v2_test, get_or_create_test_permission
 
 BOOTSTRAP_CHECKER_PATH = (
     "management.inventory_checker.inventory_api_check.BootstrappedTenantInventoryChecker.check_bootstrapped_tenant"
 )
+KESSEL_PARITY_TASK = "management.tasks.run_kessel_parity_checks_in_worker"
+ACCESS_PARITY_TASK = "management.tasks.run_parity_access_checks_in_worker"
 
 
 class ParityCheckTasksTest(IdentityRequest):
@@ -1260,3 +1264,48 @@ class ParityCheckTasksTest(IdentityRequest):
         self.assertIn("MISSING: rbac/workspace:ws-19#parent@rbac/workspace:root", log_text)
         self.assertNotIn("ws-20", log_text)
         self.assertIn("... and 5 more", log_text)
+
+    @override_settings(PARITY_CHECK_ENABLED=True, PARITY_CHECK_ORG_IDS="test_org_id")
+    @patch(
+        "management.inventory_checker.inventory_api_check.WorkspaceRelationInventoryChecker.check_workspace_descendants"
+    )
+    def test_metrics_follow_the_check_results(self, mock_check_workspace):
+        """The task catches its errors, so the metrics must come from the results of the checks."""
+        self.tenant.org_id = "test_org_id"
+        self.tenant.save()
+        cases = {
+            "all checks pass": ({"return_value": (True, [])}, {}, {"success": 1}),
+            "relation missing": ({"return_value": (False, [])}, {}, {"failed": 1}),
+            "check raises": ({"side_effect": RuntimeError("Kessel unavailable")}, {}, {"failed": 1}),
+            "one org unknown": ({"return_value": (True, [])}, {"org_ids": ["test_org_id", "0"]}, {"failed": 1}),
+        }
+        for name, (check, kwargs, expected) in cases.items():
+            with self.subTest(name):
+                mock_check_workspace.reset_mock(return_value=True, side_effect=True)
+                mock_check_workspace.configure_mock(**check)
+                self.assertEqual(recorded_outcomes(KESSEL_PARITY_TASK, **kwargs), expected)
+
+    def test_metrics_count_runs_without_checks_as_skipped(self):
+        """A disabled or unconfigured task did not check anything."""
+        for name, flags in {
+            "disabled": {"PARITY_CHECK_ENABLED": False},
+            "no orgs": {"PARITY_CHECK_ENABLED": True, "PARITY_CHECK_ORG_IDS": ""},
+        }.items():
+            with self.subTest(name), override_settings(**flags):
+                self.assertEqual(recorded_outcomes(KESSEL_PARITY_TASK), {"skipped": 1})
+
+
+class ParityAccessCheckTaskMetricsTest(SimpleTestCase):
+    """Test the outcome recorded for the workspace access parity task."""
+
+    def test_metrics_follow_the_check_results(self):
+        """Mismatches and errors are failures, and so is a run that checked nobody."""
+        cases = {
+            "all match": (ParityJobResult(checks_passed=2), {"success": 1}),
+            "one mismatch": (ParityJobResult(checks_passed=1, checks_failed=1), {"failed": 1}),
+            "job error": (ParityJobResult(checks_passed=1, errors=["boom"]), {"failed": 1}),
+            "nothing checked": (ParityJobResult(), {"failed": 1}),
+        }
+        for name, (result, expected) in cases.items():
+            with self.subTest(name), patch("management.parity_check.run_parity_checks", return_value=result):
+                self.assertEqual(recorded_outcomes(ACCESS_PARITY_TASK), expected)
